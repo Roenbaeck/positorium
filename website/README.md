@@ -88,10 +88,23 @@ reuse the engine, but this is not an offline/PWA installation.
 
 ## Design and assets
 
-The evidence diagram is SVG/CSS, and its two time controls are illustrative. The
-playground below it always renders actual engine output. Motion respects
-`prefers-reduced-motion`. Space Grotesk and IBM Plex Mono are bundled under the
-SIL Open Font License; their license files are in `assets/fonts/`.
+The evidence diagram keeps three immutable target posits and four immutable
+source assertions in fixed positions. It shows the full recorded example,
+including assertions after the selected cut. Appearance time stays fixed at
+08:00 UTC on 12 January 2026; the assertion-time control steps through 09:00,
+09:05, 09:30, and 09:31. Green highlights effective evidence, amber identifies
+the analyst's withdrawal, and explicit labels distinguish history and later
+assertions. The 95% assertion remains visible when the separate 0% assertion
+withdraws that source's support. Posit labels A–C are diagram labels, not stored
+Thing identities.
+
+This is an illustration of `traqula/welcome.traqula`; browser tests compare its
+highlights at every cut with real WASM query results. The playground below it
+always renders actual engine output. Playback starts only on request, can be
+paused, and stops at the last event or when the page is hidden. Transitions and
+the brief assertion highlight respect `prefers-reduced-motion`. Space Grotesk
+and IBM Plex Mono are bundled under the SIL Open Font License; their license
+files are in `assets/fonts/`.
 
 The website sources are buildless HTML/CSS/ES modules in this directory. The
 packager copies the existing Studio assets from the repository root, adds a

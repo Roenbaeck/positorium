@@ -1,5 +1,6 @@
 import { examples } from "./examples.js";
 import { QueryRunner } from "./runner-client.js";
+import { initEvidenceTimeline } from "./evidence.js";
 
 const $ = (id) => document.getElementById(id);
 const editor = $("query-editor");
@@ -240,28 +241,7 @@ viewButtons.forEach((button) =>
 resultSelect.addEventListener("change", showResult);
 window.addEventListener("pagehide", () => runner.stop());
 
-document.querySelectorAll("[data-moment]").forEach((button) =>
-  button.addEventListener("click", () => {
-    const revised = button.dataset.moment === "revised";
-    document.querySelector(".evidence-map").dataset.revised = String(revised);
-    $("diagram-value").textContent = revised ? "“needs review”" : "“low risk”";
-    $("diagram-certainty").replaceChildren(
-      document.createTextNode(revised ? "96" : "95"),
-      Object.assign(document.createElement("small"), { textContent: "%" }),
-    );
-    $("diagram-time").textContent = revised
-      ? "ASSERTED 09:31"
-      : "ASSERTED 09:05";
-    $("diagram-summary").textContent = revised
-      ? "The screening feed says high risk at 88%. The analyst now says needs review at 96%. The earlier low risk assertion is retained at 0%."
-      : "The screening feed says high risk at 88%. The analyst says low risk at 95%. Both claims are preserved.";
-    document
-      .querySelectorAll("[data-moment]")
-      .forEach((other) =>
-        other.setAttribute("aria-pressed", String(other === button)),
-      );
-  }),
-);
+initEvidenceTimeline();
 
 $("copy-install").addEventListener("click", async () => {
   try {

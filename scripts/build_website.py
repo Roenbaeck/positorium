@@ -21,7 +21,7 @@ DIST = ROOT / "dist"
 
 
 def assemble(destination: Path, version: str) -> None:
-    for name in ("site.css", "site.js", "examples.js", "runner-client.js", "runner-worker.js"):
+    for name in ("site.css", "site.js", "evidence.js", "examples.js", "runner-client.js", "runner-worker.js"):
         shutil.copy2(SOURCE / name, destination / name)
     shutil.copytree(SOURCE / "assets", destination / "assets")
     html = (SOURCE / "index.html").read_text(encoding="utf-8")

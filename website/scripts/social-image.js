@@ -24,12 +24,16 @@ try {
     .hero-description { max-width: 340px; font-size: 15px }
     .hero-actions { display: none }
     .release-link { font-size: 19px; color: #d3f593; font-family: 'Space Grotesk'; font-weight: 500; letter-spacing: -0.5px; margin-bottom: 25px }
-    .evidence-visual { transform: scale(.95); transform-origin: center }
+    .evidence-story { transform: scale(.95); transform-origin: center }
+    .evidence-controls, .evidence-note { display: none }
     .hero-footnote { margin-top: 30px; font-size: 8px }
   `,
   });
   await page.locator(".release-link").evaluate((el) => {
     el.textContent = "positorium.";
+  });
+  await page.locator(".evidence-caption > span:last-child").evaluate((el) => {
+    el.textContent = `ASSERTION TIME ${document.getElementById("evidence-cut").textContent}`;
   });
   await page.screenshot({
     path: fileURLToPath(new URL("../assets/social.png", import.meta.url)),

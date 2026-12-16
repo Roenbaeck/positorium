@@ -95,101 +95,204 @@
           </p>
         </div>
 
-        <div
-          class="evidence-visual"
-          aria-label="Illustrative evidence for the fictional Northstar Trading organisation"
+        <figure
+          class="evidence-story"
+          id="evidence-story"
+          aria-labelledby="evidence-title"
+          aria-describedby="evidence-note"
         >
-          <div class="diagram-caption mono">
-            <span><i class="status-dot"></i> EVIDENCE IN MOTION</span
-            ><span>FIG. 001</span>
-          </div>
-          <div class="evidence-map" data-revised="true">
-            <div class="orbit orbit-one"></div>
-            <div class="orbit orbit-two"></div>
-            <svg
-              class="evidence-paths"
-              viewBox="0 0 560 450"
-              fill="none"
-              aria-hidden="true"
+          <figcaption class="evidence-caption mono">
+            <span
+              ><i class="status-dot"></i> THE RECORD STAYS. THE VIEW
+              CHANGES.</span
             >
-              <path
-                class="path-base"
-                d="M280 205V114Q280 91 303 91H345M280 205V305Q280 326 255 326H211M280 205H455V385H370"
-              />
-              <path
-                class="path-flow path-feed"
-                d="M280 205V114Q280 91 303 91H345"
-              />
-              <path
-                class="path-flow path-analyst"
-                d="M280 205V305Q280 326 255 326H211"
-              />
-              <circle cx="280" cy="205" r="70" class="core-ring" />
-            </svg>
-            <div class="entity-node">
+            <span>FIG. 001</span>
+          </figcaption>
+          <div class="evidence-record">
+            <header class="evidence-subject">
               <svg viewBox="0 0 32 36" aria-hidden="true">
-                <path d="M3 33V3h14l12 8v9l-12 8H3M3 12h14l12 8M17 3v25" /></svg
-              ><span class="entity-label mono">NORTHSTAR TRADING</span>
-            </div>
-            <div class="claim claim-feed">
-              <div class="claim-source mono">
-                <span class="source-icon">↗</span> SCREENING FEED
-                <span class="claim-dot"></span>
+                <path d="M3 33V3h14l12 8v9l-12 8H3M3 12h14l12 8M17 3v25" />
+              </svg>
+              <div>
+                <p class="mono">ONE SUBJECT · FICTIONAL EXAMPLE</p>
+                <h2 id="evidence-title">Northstar Trading</h2>
               </div>
-              <div class="claim-value">
-                “high risk” <span>88<small>%</small></span>
-              </div>
-              <div class="claim-footer mono">
-                <span>ASSERTED 09:00</span><span>01</span>
-              </div>
+              <span class="evidence-record-label mono">FULL<br />RECORD</span>
+            </header>
+            <div class="evidence-appearance">
+              <span>All three posits describe <strong>status</strong> at</span>
+              <time datetime="2026-01-12T08:00:00Z"
+                >08:00 UTC · 12 Jan 2026</time
+              >
             </div>
-            <div class="claim claim-analyst">
-              <div class="claim-source mono">
-                <span class="source-icon">↗</span> HUMAN ANALYST
-                <span class="claim-dot"></span>
-              </div>
-              <div class="claim-value">
-                <span id="diagram-value">“needs review”</span
-                ><span id="diagram-certainty">96<small>%</small></span>
-              </div>
-              <div class="claim-footer mono">
-                <span id="diagram-time">ASSERTED 09:31</span><span>02</span>
-              </div>
+            <div class="evidence-column-labels mono" aria-hidden="true">
+              <span>IMMUTABLE POSITS</span><span>SOURCE ASSERTIONS</span>
             </div>
-            <div class="retained-claim mono" id="retained-claim">
-              <span>“low risk”</span><span>0% · RETRACTED</span
-              ><small>Still part of the story.</small>
+            <div class="evidence-rows">
+              <article class="evidence-row" aria-labelledby="posit-high">
+                <div class="posit-card" data-posit="high">
+                  <span class="posit-label mono">POSIT A · STATUS</span>
+                  <h3 id="posit-high">“high risk”</h3>
+                  <span class="posit-time"
+                    >Appearance time <strong>08:00</strong></span
+                  >
+                </div>
+                <div class="assertion-list">
+                  <div
+                    class="assertion-record"
+                    data-assertion="feed"
+                    data-state="effective"
+                  >
+                    <span class="assertion-source">Screening feed</span>
+                    <strong class="assertion-certainty"
+                      >88<small>%</small></strong
+                    >
+                    <time datetime="2026-01-12T09:00:00Z">09:00</time>
+                    <span class="assertion-state">In effect</span>
+                  </div>
+                </div>
+              </article>
+              <article class="evidence-row" aria-labelledby="posit-low">
+                <div class="posit-card" data-posit="low">
+                  <span class="posit-label mono">POSIT B · STATUS</span>
+                  <h3 id="posit-low">“low risk”</h3>
+                  <span class="posit-time"
+                    >Appearance time <strong>08:00</strong></span
+                  >
+                </div>
+                <div class="assertion-list">
+                  <div
+                    class="assertion-record"
+                    data-assertion="support"
+                    data-state="effective"
+                  >
+                    <span class="assertion-source">Human analyst</span>
+                    <strong class="assertion-certainty"
+                      >95<small>%</small></strong
+                    >
+                    <time datetime="2026-01-12T09:05:00Z">09:05</time>
+                    <span class="assertion-state">In effect</span>
+                  </div>
+                  <div
+                    class="assertion-record"
+                    data-assertion="withdrawal"
+                    data-state="future"
+                  >
+                    <span class="assertion-source">Human analyst</span>
+                    <strong class="assertion-certainty"
+                      >0<small>%</small></strong
+                    >
+                    <time datetime="2026-01-12T09:30:00Z">09:30</time>
+                    <span class="assertion-state">After cut</span>
+                  </div>
+                </div>
+              </article>
+              <article class="evidence-row" aria-labelledby="posit-review">
+                <div class="posit-card" data-posit="review">
+                  <span class="posit-label mono">POSIT C · STATUS</span>
+                  <h3 id="posit-review">“needs review”</h3>
+                  <span class="posit-time"
+                    >Appearance time <strong>08:00</strong></span
+                  >
+                </div>
+                <div class="assertion-list">
+                  <div
+                    class="assertion-record"
+                    data-assertion="review"
+                    data-state="future"
+                  >
+                    <span class="assertion-source">Human analyst</span>
+                    <strong class="assertion-certainty"
+                      >96<small>%</small></strong
+                    >
+                    <time datetime="2026-01-12T09:31:00Z">09:31</time>
+                    <span class="assertion-state">After cut</span>
+                  </div>
+                </div>
+              </article>
             </div>
-            <span class="map-coordinate mono" aria-hidden="true"
-              >THING / SOURCE / TIME</span
-            >
-          </div>
-          <div class="diagram-timeline">
-            <div class="mono timeline-label">
-              REWIND THE EVIDENCE <span aria-hidden="true">↔</span>
-            </div>
-            <div
-              class="timeline-track"
-              role="group"
-              aria-label="Illustrative assertion time"
-            >
-              <button type="button" data-moment="original" aria-pressed="false">
-                <i></i><span class="mono">09:05</span
-                ><small>Original claims</small>
-              </button>
-              <span class="timeline-line"></span>
-              <button type="button" data-moment="revised" aria-pressed="true">
-                <i></i><span class="mono">09:31</span
-                ><small>After correction</small>
-              </button>
-            </div>
-            <p id="diagram-summary" class="sr-only" aria-live="polite">
-              The screening feed says high risk at 88%. The analyst now says
-              needs review at 96%. The earlier low risk assertion is retained at
-              0%.
+            <p class="evidence-record-note">
+              Each assertion is another immutable posit: a source’s certainty
+              about a claim, at an assertion time.
             </p>
           </div>
-        </div>
+          <div class="evidence-controls">
+            <div class="evidence-control-heading">
+              <label for="evidence-time"
+                >Assertion time
+                <output id="evidence-cut" for="evidence-time"
+                  >09:05 UTC</output
+                ></label
+              >
+              <button id="evidence-play" type="button" aria-pressed="false">
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M5 3l8 5-8 5z" /></svg
+                ><span>Play changes</span>
+              </button>
+            </div>
+            <input
+              id="evidence-time"
+              type="range"
+              min="0"
+              max="3"
+              step="1"
+              value="1"
+              aria-describedby="evidence-note"
+            />
+            <div
+              class="evidence-moments"
+              role="group"
+              aria-label="Choose an assertion-time cut"
+            >
+              <button
+                type="button"
+                data-evidence-moment="0"
+                aria-pressed="false"
+              >
+                <time datetime="2026-01-12T09:00:00Z">09:00</time
+                ><span>Feed asserts</span>
+              </button>
+              <button
+                type="button"
+                data-evidence-moment="1"
+                aria-pressed="true"
+              >
+                <time datetime="2026-01-12T09:05:00Z">09:05</time
+                ><span>Analyst asserts</span>
+              </button>
+              <button
+                type="button"
+                data-evidence-moment="2"
+                aria-pressed="false"
+              >
+                <time datetime="2026-01-12T09:30:00Z">09:30</time
+                ><span>Withdrawal</span>
+              </button>
+              <button
+                type="button"
+                data-evidence-moment="3"
+                aria-pressed="false"
+              >
+                <time datetime="2026-01-12T09:31:00Z">09:31</time
+                ><span>New claim</span>
+              </button>
+            </div>
+            <div class="evidence-reading" aria-live="polite" aria-atomic="true">
+              <span class="mono" id="evidence-count"
+                >2 effective assertions</span
+              >
+              <p id="evidence-summary">
+                Two sources disagree. The analyst supports “low risk” at 95%;
+                the feed’s 88% assertion remains in effect.
+              </p>
+            </div>
+          </div>
+          <p id="evidence-note" class="evidence-note">
+            The full recorded example stays visible, including assertions after
+            the cut. <span>Green marks evidence in effect.</span> Nothing is
+            overwritten.
+          </p>
+        </figure>
       </section>
 
       <div class="principle-strip">

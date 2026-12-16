@@ -304,336 +304,481 @@ h1 > span {
 .hero-footnote span {
   padding: 0 9px;
 }
-.evidence-visual {
+.evidence-story {
   min-width: 0;
-  position: relative;
-  align-self: center;
-  padding-top: 5px;
-  margin-left: 3px;
-}
-.diagram-caption {
-  display: flex;
-  justify-content: space-between;
-  color: #9ba998;
-  letter-spacing: 0.1em;
-  padding: 0 16px;
-  font-size: 8px;
-}
-.diagram-caption > span:first-child {
-  display: flex;
-  gap: 9px;
-  align-items: center;
-}
-.diagram-caption .status-dot {
-  width: 4px;
-  height: 4px;
-}
-.evidence-map {
-  height: 450px;
-  position: relative;
-  background-image: radial-gradient(#a1b09126 0.7px, transparent 0.7px);
-  background-size: 20px 20px;
-  isolation: isolate;
-}
-.orbit {
-  width: 360px;
-  height: 360px;
-  border: 1px solid #7f9d8310;
-  position: absolute;
-  left: 50%;
-  top: 45.5%;
-  border-radius: 50%;
-  transform: translate(-50%, -50%);
-  z-index: -1;
-}
-.orbit-two {
-  width: 460px;
-  height: 460px;
-  max-width: 95%;
-  max-height: 100%;
-}
-.evidence-paths {
-  position: absolute;
-  inset: 0;
   width: 100%;
-  height: 100%;
-  overflow: visible;
+  margin: 0;
+  align-self: center;
 }
-.path-base {
-  stroke: #55684b;
-  stroke-width: 1;
-}
-.path-flow {
-  stroke-width: 1.5;
-  stroke-dasharray: 5 210;
-  stroke-linecap: round;
-  animation: trace 6s linear infinite;
-}
-.path-feed {
-  stroke: #dcad81;
-}
-.path-analyst {
-  stroke: var(--lime);
-  animation-delay: -3s;
-}
-.core-ring {
-  stroke: #50693a4d;
-  stroke-width: 1;
-  stroke-dasharray: 3 7;
-  transform-origin: 280px 205px;
-  animation: orbit 110s linear infinite;
-}
-.entity-node {
-  position: absolute;
-  width: 95px;
-  height: 95px;
-  border-radius: 50%;
-  left: 50%;
-  top: 45.55%;
-  transform: translate(-50%, -50%);
-  display: grid;
-  place-items: center;
-  background: radial-gradient(#283928, var(--panel));
-  border: 1px solid #6d8c4c;
-  box-shadow: 0 0 60px #c2ed7b0b;
-}
-.entity-node > svg {
-  width: 31px;
-  height: 37px;
-  stroke: var(--lime);
-  stroke-width: 1.4;
-  fill: none;
-}
-.entity-label {
-  position: absolute;
-  bottom: 38px;
-  left: calc(100% + 12px);
-  white-space: nowrap;
+.evidence-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
   font-size: 8px;
-  letter-spacing: 0.06em;
-  background: var(--ink);
-  padding: 2px 6px;
-  color: #b9c3b2;
+  letter-spacing: 0.08em;
+  color: #aab9a3;
 }
-.claim {
-  position: absolute;
-  width: 235px;
-  background: linear-gradient(140deg, #243128, #19241f);
-  border: 1px solid #4a5a44;
-  box-shadow: 0 14px 35px #0003;
-  z-index: 2;
-  transition:
-    transform 0.4s,
-    border-color 0.4s;
-}
-.claim:hover {
-  transform: translateY(-4px);
-  border-color: #82996a;
-}
-.claim-feed {
-  right: 1.5%;
-  top: 35px;
-  transform: rotate(3deg);
-  border-color: #665744;
-  background: linear-gradient(140deg, #312f24, #22251e);
-}
-.claim-feed:hover {
-  transform: rotate(3deg) translateY(-4px);
-  border-color: #b09a7a;
-}
-.claim-analyst {
-  left: 1.5%;
-  top: 273px;
-  transform: rotate(-3deg);
-}
-.claim-analyst:hover {
-  transform: rotate(-3deg) translateY(-4px);
-}
-.claim-source {
-  font-size: 7px;
+.evidence-caption > span:first-child {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 12px 14px;
-  color: #bfc9b5;
-  letter-spacing: 0.07em;
 }
-.source-icon {
-  font-size: 15px;
-  line-height: 1;
-  color: var(--lime);
+.evidence-record {
+  padding: 19px 20px 14px;
+  border: 1px solid #40523e;
+  background:
+    radial-gradient(ellipse at 80% 0, #283c2340, transparent 65%), #142019;
+  box-shadow: 0 20px 65px #0002;
 }
-.claim-dot {
-  width: 4px;
-  height: 4px;
-  background: #a5c777;
-  border-radius: 50%;
-  margin-left: auto;
-}
-.claim-feed .source-icon,
-.claim-feed .claim-value > span {
-  color: #e9c199;
-}
-.claim-feed .claim-dot {
-  background: #e9c199;
-}
-.claim-value {
-  font-size: 21px;
-  letter-spacing: -0.8px;
-  font-weight: 500;
+.evidence-subject {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 7px;
-  padding: 0 14px 13px;
+  gap: 12px;
+}
+.evidence-subject > svg {
+  width: 28px;
+  height: 32px;
+  fill: none;
+  stroke: var(--lime);
+  stroke-width: 1.4;
+  flex-shrink: 0;
+}
+.evidence-subject p {
+  color: #a5b59b;
+  font-size: 7px;
+  letter-spacing: 0.09em;
+  margin-bottom: 4px;
+}
+.evidence-subject h2 {
+  font-size: 22px;
+  letter-spacing: -0.7px;
   line-height: 1.2;
 }
-.claim-value > span:last-child {
+.evidence-record-label {
+  color: #95a58c;
+  font-size: 7px;
+  line-height: 1.7;
+  text-align: right;
+  margin-left: auto;
+}
+.evidence-appearance {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 6px;
+  margin: 16px 0 19px;
+  padding-top: 12px;
+  border-top: 1px solid #344632;
+  color: #b3bfab;
+  font-size: 10px;
+  line-height: 1.5;
+}
+.evidence-appearance strong {
+  color: #d9e5cf;
+  font-weight: 500;
+}
+.evidence-appearance time {
+  color: #e1e9da;
   font-family: var(--mono);
-  font-size: 22px;
-  color: var(--lime);
+  font-size: 9px;
+}
+.evidence-column-labels,
+.evidence-row {
+  display: grid;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1fr);
+  gap: 28px;
+}
+.evidence-column-labels {
+  font-size: 8px;
+  letter-spacing: 0.09em;
+  color: #a6b79a;
+  margin-bottom: 9px;
+}
+.evidence-rows {
+  display: grid;
+  gap: 14px;
+}
+.evidence-row {
+  align-items: center;
+}
+.posit-card {
+  position: relative;
+  border: 1px solid #526047;
+  background: #1d2b20;
+  padding: 13px 12px;
+  min-height: 88px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.posit-label {
+  color: #a4b496;
+  font-size: 8px;
+  letter-spacing: 0.06em;
+}
+.posit-card h3 {
+  font-size: clamp(17px, 1.5vw, 22px);
+  font-weight: 500;
+  letter-spacing: -0.6px;
+  line-height: 1.2;
+  margin: 7px 0 10px;
+}
+.posit-time {
+  color: #a7b49e;
+  font-size: 9px;
+  line-height: 1.5;
+}
+.posit-time strong {
+  font-family: var(--mono);
+  font-weight: 400;
+  color: #d0dcc5;
+  padding-left: 3px;
+}
+.posit-card::after {
+  content: "";
+  position: absolute;
+  left: 100%;
+  width: 15px;
+  top: 50%;
+  border-top: 1px solid #526047;
+}
+.assertion-list {
+  position: relative;
+  display: grid;
+  gap: 8px;
+}
+.assertion-list::before {
+  content: "";
+  position: absolute;
+  left: -14px;
+  top: 33px;
+  bottom: 33px;
+  border-left: 1px solid #526047;
+}
+.assertion-record {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: 24px 17px;
+  gap: 3px 4px;
+  min-height: 62px;
+  padding: 10px 11px;
+  background: #101b15;
+  border: 1px solid #3b4b37;
+  outline: 1px solid transparent;
+  transition:
+    background-color 350ms,
+    border-color 350ms,
+    color 350ms;
+}
+.assertion-record::before {
+  content: "";
+  position: absolute;
+  right: 100%;
+  top: 50%;
+  width: 14px;
+  border-top: 1px solid #526047;
+  transition: border-color 350ms;
+}
+.assertion-source {
+  align-self: center;
+  font-size: 12px;
+  line-height: 1.2;
+  color: #c3cdbb;
+}
+.assertion-certainty {
+  justify-self: end;
+  font: 19px/1.1 var(--mono);
   letter-spacing: -1px;
-  white-space: nowrap;
+  color: #b5c1ab;
 }
-.claim-feed .claim-value > span:last-child {
-  color: #e9c199;
-}
-.claim-value small {
-  font-size: 11px;
+.assertion-certainty small {
+  font-size: 10px;
   margin-left: 1px;
 }
-.claim-footer {
-  display: flex;
-  justify-content: space-between;
-  border-top: 1px solid #ffffff13;
-  padding: 7px 14px;
-  font-size: 6px;
-  letter-spacing: 0.09em;
-  color: #a7b29c;
+.assertion-record time {
+  grid-column: 1;
+  grid-row: 2;
+  justify-self: start;
+  font: 9px/1.7 var(--mono);
+  color: #a5b39a;
 }
-.retained-claim {
-  position: absolute;
-  left: 65%;
-  top: 357px;
-  width: 154px;
-  border: 1px dashed #80936b69;
-  padding: 10px 12px;
-  background: #101917;
+.assertion-state {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  padding-left: 32px;
   font-size: 8px;
-  color: #adbaa1;
-  transform: rotate(3deg);
-  transition:
-    opacity 0.3s,
-    transform 0.3s;
+  line-height: 1.9;
+  color: #aebba4;
+  text-align: right;
+  white-space: nowrap;
 }
-.retained-claim > span:first-child {
-  text-decoration: line-through;
-  display: block;
-  font-size: 12px;
-  color: #a6b69a;
-  line-height: 1.3;
-  margin-bottom: 5px;
+.assertion-record[data-state="effective"] {
+  background: #273c20;
+  border-color: #819e57;
 }
-.retained-claim > span:nth-child(2) {
-  font-size: 7px;
+.assertion-record[data-state="effective"]::before {
+  border-color: #b7da83;
 }
-.retained-claim small {
-  display: block;
-  font: 8px var(--sans);
-  margin-top: 5px;
-  color: #98a58f;
+.assertion-record[data-state="effective"] .assertion-certainty,
+.assertion-record[data-state="effective"] .assertion-state {
+  color: var(--lime);
 }
-.evidence-map[data-revised="false"] .retained-claim {
-  opacity: 0;
-  transform: translateY(6px) rotate(3deg);
-  visibility: hidden;
+.assertion-record[data-state="withdrawal"] {
+  background: #302b20;
+  border-color: #8d7954;
 }
-.map-coordinate {
-  position: absolute;
-  left: 18px;
-  top: 145px;
-  writing-mode: vertical-rl;
-  font-size: 6px;
-  color: #7f8d76;
-  letter-spacing: 0.16em;
+.assertion-record[data-state="withdrawal"] .assertion-certainty,
+.assertion-record[data-state="withdrawal"] .assertion-state {
+  color: #edc792;
 }
-.diagram-timeline {
-  border-top: 1px solid #34413a;
-  margin: 20px 16px 0;
-  padding-top: 18px;
+.assertion-record[data-state="future"] {
+  border-style: dashed;
+}
+.evidence-record-note {
+  font-size: 10px;
+  line-height: 1.55;
+  color: #afbea4;
+  margin: 16px 0 0;
+}
+.evidence-controls {
+  padding: 16px 1px 0;
+}
+.evidence-control-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 25px;
+  gap: 8px;
 }
-.timeline-label {
-  font-size: 7px;
-  color: #9ba998;
-  max-width: 70px;
-  line-height: 1.8;
+.evidence-control-heading label {
+  font-size: 10px;
+  color: #c0cdb5;
 }
-.timeline-label > span {
-  font-size: 14px;
-  display: block;
+#evidence-cut {
+  color: var(--lime);
+  font: 10px var(--mono);
+  margin-left: 8px;
 }
-.timeline-track {
-  display: flex;
-  flex: 1;
-  align-items: flex-start;
-  position: relative;
-  max-width: 300px;
-}
-.timeline-track button {
-  position: relative;
-  background: none;
-  padding: 0;
-  display: grid;
-  text-align: left;
-  gap: 2px;
-  flex-shrink: 0;
-  color: #9caa94;
-  z-index: 1;
-}
-.timeline-track button:last-child {
-  text-align: right;
-  align-items: end;
-}
-.timeline-track button i {
-  display: block;
-  border: 1px solid #768866;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  margin-bottom: 6px;
-  background: var(--ink);
-  box-shadow: 0 0 0 5px var(--ink);
-}
-.timeline-track button:last-child i {
-  margin-left: auto;
-}
-.timeline-track button .mono {
+#evidence-play {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #d8e6cb;
+  background: #21301f;
+  border: 1px solid #4d6340;
+  padding: 7px 9px;
+  min-width: 99px;
+  justify-content: center;
   font-size: 10px;
 }
-.timeline-track button small {
+#evidence-play svg {
+  width: 12px;
+  height: 12px;
+  fill: currentColor;
+}
+#evidence-play[aria-pressed="true"] svg {
+  visibility: hidden;
+}
+#evidence-time {
+  display: block;
+  width: 100%;
+  height: 28px;
+  margin: 7px 0 0;
+  padding: 0;
+  background: transparent;
+  accent-color: var(--lime);
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+#evidence-time::-webkit-slider-runnable-track {
+  height: 2px;
+  background: linear-gradient(
+    to right,
+    var(--lime) var(--evidence-progress, 33.333%),
+    #506046 var(--evidence-progress, 33.333%)
+  );
+}
+#evidence-time::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 12px;
+  width: 12px;
+  border-radius: 50%;
+  background: var(--lime);
+  border: 3px solid var(--ink);
+  outline: 1px solid var(--lime);
+  margin-top: -5px;
+}
+#evidence-time::-moz-range-track {
+  height: 2px;
+  background: #506046;
+}
+#evidence-time::-moz-range-progress {
+  height: 2px;
+  background: var(--lime);
+}
+#evidence-time::-moz-range-thumb {
+  height: 7px;
+  width: 7px;
+  border-radius: 50%;
+  background: var(--lime);
+  border: 3px solid var(--ink);
+  outline: 1px solid var(--lime);
+}
+#evidence-time:focus-visible {
+  outline: 1px solid var(--lime);
+  outline-offset: 4px;
+}
+.evidence-moments {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+}
+.evidence-moments button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 0 7px;
+  color: #acb9a1;
+  background: none;
+  border-bottom: 1px solid transparent;
+}
+.evidence-moments button:first-child {
+  align-items: flex-start;
+}
+.evidence-moments button:last-child {
+  align-items: flex-end;
+}
+.evidence-moments time {
+  font: 11px var(--mono);
+}
+.evidence-moments span {
   font-size: 9px;
 }
-.timeline-track button[aria-pressed="true"] {
+.evidence-moments button[aria-pressed="true"] {
+  color: var(--lime);
+  border-color: #93b361;
+}
+.evidence-reading {
+  padding: 12px 0 0;
+  min-height: 90px;
+}
+#evidence-count {
+  display: block;
+  text-transform: uppercase;
+  color: var(--lime);
+  font-size: 8px;
+  letter-spacing: 0.06em;
+  margin-bottom: 5px;
+}
+.evidence-reading p {
+  font-size: 12px;
+  line-height: 1.65;
+  color: #d2ddc9;
+  margin: 0;
+}
+.evidence-note {
+  font-size: 10px;
+  color: #a6b39d;
+  line-height: 1.65;
+  margin: 6px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.evidence-note span {
   color: var(--lime);
 }
-.timeline-track button[aria-pressed="true"] i {
-  background: var(--lime);
-  border-color: var(--lime);
+@media (max-width: 900px) {
+  .evidence-story {
+    max-width: 620px;
+    justify-self: center;
+  }
+  .posit-card h3 {
+    font-size: 22px;
+  }
 }
-.timeline-line {
-  height: 1px;
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 3px;
-  background: #536146;
+@media (max-width: 649px) {
+  .evidence-caption {
+    font-size: 7px;
+    gap: 5px;
+  }
+  .evidence-caption > span:last-child {
+    display: none;
+  }
+  .evidence-record {
+    padding: 15px 12px 12px;
+  }
+  .evidence-subject h2 {
+    font-size: 20px;
+  }
+  .evidence-subject p {
+    font-size: 6px;
+  }
+  .evidence-column-labels,
+  .evidence-row {
+    grid-template-columns: minmax(0, 0.83fr) minmax(0, 1fr);
+    gap: 20px;
+  }
+  .evidence-column-labels {
+    font-size: 7px;
+  }
+  .posit-card {
+    padding: 12px 9px;
+    min-height: 96px;
+  }
+  .posit-card h3 {
+    font-size: 18px;
+  }
+  .posit-label {
+    font-size: 7px;
+  }
+  .posit-time strong {
+    display: block;
+    padding: 0;
+  }
+  .posit-card::after {
+    width: 11px;
+  }
+  .assertion-list::before {
+    left: -10px;
+  }
+  .assertion-record::before {
+    width: 10px;
+  }
+  .assertion-record {
+    padding-inline: 8px;
+  }
+  .assertion-source {
+    font-size: 10px;
+  }
+  .assertion-certainty {
+    font-size: 17px;
+  }
+  .assertion-state {
+    font-size: 7px;
+  }
+  .evidence-reading {
+    min-height: 116px;
+  }
+  .evidence-moments span {
+    font-size: 8px;
+  }
 }
-.timeline-track button:last-child {
-  margin-left: auto;
+@media (forced-colors: active) {
+  .posit-card,
+  .assertion-record,
+  #evidence-play {
+    border-color: CanvasText;
+  }
+  .assertion-record[data-state="effective"] {
+    border-width: 2px;
+  }
+  #evidence-time::-webkit-slider-thumb {
+    background: Highlight;
+  }
 }
 .principle-strip {
   border-top: 1px solid var(--line);
@@ -1335,34 +1480,10 @@ h2 {
   color: #93a086;
   margin-top: 8px;
 }
-@keyframes trace {
-  from {
-    stroke-dashoffset: 215;
-  }
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-@keyframes orbit {
-  to {
-    transform: rotate(360deg);
-  }
-}
+
 @media (min-width: 1550px) {
   .hero {
     min-height: 780px;
-  }
-  .evidence-map {
-    height: 470px;
-  }
-  .claim-feed {
-    top: 45px;
-  }
-  .claim-analyst {
-    top: 293px;
-  }
-  .retained-claim {
-    top: 375px;
   }
 }
 @media (max-width: 1150px) {
@@ -1394,47 +1515,6 @@ h2 {
   .hero-actions .text-link {
     font-size: 11px;
     gap: 10px;
-  }
-  .evidence-map {
-    height: 405px;
-  }
-  .claim {
-    width: 206px;
-  }
-  .claim-value {
-    font-size: 18px;
-  }
-  .claim-value > span:last-child {
-    font-size: 18px;
-  }
-  .claim-analyst {
-    top: 245px;
-    left: 0;
-  }
-  .claim-feed {
-    right: 0;
-    top: 30px;
-  }
-  .claim-source {
-    font-size: 6px;
-    gap: 6px;
-  }
-  .retained-claim {
-    left: auto;
-    right: 0;
-    top: 321px;
-    width: 139px;
-  }
-  .diagram-timeline {
-    margin-top: 30px;
-    gap: 20px;
-  }
-  .entity-node {
-    width: 78px;
-    height: 78px;
-  }
-  .entity-label {
-    font-size: 7px;
   }
   .section-intro,
   .playground-section .section-intro {
@@ -1517,54 +1597,6 @@ h2 {
   }
   .hero-footnote {
     font-size: 8px;
-  }
-  .evidence-visual {
-    width: 100%;
-    max-width: 600px;
-    justify-self: center;
-    margin-left: 0;
-  }
-  .evidence-map {
-    height: 450px;
-  }
-  .claim {
-    width: 235px;
-  }
-  .claim-value {
-    font-size: 21px;
-  }
-  .claim-value > span:last-child {
-    font-size: 22px;
-  }
-  .claim-source {
-    font-size: 7px;
-  }
-  .claim-feed {
-    right: 1.5%;
-    top: 35px;
-  }
-  .claim-analyst {
-    left: 1.5%;
-    top: 273px;
-  }
-  .retained-claim {
-    left: 65%;
-    right: auto;
-    top: 357px;
-    width: 154px;
-  }
-  .entity-node {
-    width: 95px;
-    height: 95px;
-  }
-  .entity-label {
-    font-size: 8px;
-  }
-  .diagram-caption {
-    font-size: 8px;
-  }
-  .diagram-timeline {
-    margin-top: 20px;
   }
   .principle-strip > .wrap {
     font-size: 8px;
@@ -1762,105 +1794,6 @@ h2 {
   }
   .hero-footnote {
     font-size: 7px;
-  }
-  .evidence-visual {
-    max-width: 440px;
-  }
-  .diagram-caption {
-    font-size: 7px;
-    padding: 0 5px;
-  }
-  .evidence-map {
-    height: 360px;
-    background-size: 17px 17px;
-  }
-  .claim {
-    width: 190px;
-  }
-  .claim-source {
-    font-size: 6px;
-    padding: 9px 11px;
-    gap: 5px;
-  }
-  .claim-value {
-    font-size: 17px;
-    padding: 0 11px 11px;
-  }
-  .claim-value > span:last-child {
-    font-size: 17px;
-  }
-  .claim-value small {
-    font-size: 9px;
-  }
-  .claim-footer {
-    font-size: 5px;
-    padding: 6px 11px;
-  }
-  .claim-feed {
-    top: 25px;
-    right: 0;
-  }
-  .claim-analyst {
-    top: 214px;
-    left: 0;
-  }
-  .retained-claim {
-    left: auto;
-    right: 0;
-    top: 290px;
-    width: 127px;
-    padding: 7px 9px;
-    font-size: 7px;
-  }
-  .retained-claim > span:first-child {
-    font-size: 10px;
-  }
-  .retained-claim > span:nth-child(2) {
-    font-size: 6px;
-  }
-  .retained-claim small {
-    font-size: 7px;
-  }
-  .entity-node {
-    width: 72px;
-    height: 72px;
-  }
-  .entity-node > svg {
-    width: 25px;
-    height: 30px;
-  }
-  .entity-label {
-    font-size: 6px;
-    bottom: -28px;
-  }
-  .orbit {
-    width: 260px;
-    height: 260px;
-  }
-  .orbit-two {
-    width: 340px;
-    height: 340px;
-  }
-  .map-coordinate {
-    top: 115px;
-    left: 9px;
-    font-size: 5px;
-  }
-  .diagram-timeline {
-    margin: 29px 5px 0;
-    padding-top: 17px;
-  }
-  .timeline-label {
-    font-size: 6px;
-  }
-  .timeline-track {
-    max-width: 240px;
-  }
-  .timeline-track button .mono {
-    font-size: 9px;
-  }
-  .timeline-track button small {
-    font-size: 8px;
   }
   .principle-strip > .wrap {
     gap: 12px;
@@ -2141,21 +2074,6 @@ h2 {
     font-size: 10px;
     gap: 6px;
   }
-  .claim {
-    width: 169px;
-  }
-  .claim-value {
-    font-size: 15px;
-  }
-  .claim-value > span:last-child {
-    font-size: 15px;
-  }
-  .claim-source {
-    font-size: 5px;
-  }
-  .retained-claim {
-    width: 115px;
-  }
   .hero-footnote {
     font-size: 6px;
   }
@@ -2176,14 +2094,7 @@ h2 {
     font-size: 7px;
   }
 }
-@media (max-width: 649px) {
-  .entity-label {
-    left: calc(100% + 8px);
-    bottom: 30px;
-    transform: none;
-    font-size: 6px;
-  }
-}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -2209,8 +2120,6 @@ h2 {
   .status-dot {
     background: Highlight;
   }
-  .claim,
-  .entity-node,
   .button,
   .header-studio {
     border: 1px solid CanvasText;

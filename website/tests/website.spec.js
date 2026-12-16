@@ -104,7 +104,9 @@ test("a cancelled download can be retried without a page reload", async ({
 });
 
 test("a failed WASM download can recover on the next run", async ({ page }) => {
-  await page.route("**/pkg/positorium_bg.wasm", route => route.abort("failed"));
+  await page.route("**/pkg/positorium_bg.wasm", (route) =>
+    route.abort("failed"),
+  );
   await page.goto("/");
   await page.locator("#run-query").click();
   await expect(page.locator("#query-error")).toBeVisible();
@@ -120,25 +122,141 @@ test("the illustration, copy action, and reduced motion are accessible", async (
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
-  await page.locator("[data-moment=original]").click();
-  await expect(page.locator("#diagram-value")).toHaveText("“low risk”");
-  await expect(page.locator("[data-moment=original]")).toHaveAttribute(
+  const slider = page.getByRole("slider", { name: "Assertion time" });
+  await slider.focus();
+  await slider.press("ArrowRight");
+  await expect(slider).toHaveValue("2");
+  await expect(slider).toHaveAttribute("aria-valuetext", /09:30 UTC/);
+  await expect(
+    page.locator('[data-assertion="support"] .assertion-state'),
+  ).toHaveText("History · withdrawn");
+  await expect(
+    page.locator('[data-assertion="withdrawal"] .assertion-state'),
+  ).toHaveText("Support withdrawn");
+  await page.locator('[data-evidence-moment="3"]').click();
+  await expect(page.locator('[data-evidence-moment="3"]')).toHaveAttribute(
     "aria-pressed",
     "true",
   );
-  await page.locator("[data-moment=revised]").click();
-  await expect(page.locator("#diagram-value")).toHaveText("“needs review”");
   expect(
     await page
-      .locator(".path-flow")
-      .first()
-      .evaluate((el) => getComputedStyle(el).animationName),
-  ).toBe("none");
+      .locator("#evidence-story")
+      .evaluate((el) => el.getAnimations({ subtree: true }).length),
+  ).toBe(0);
   await page.locator("#copy-install").click();
   await expect(page.locator("#copy-status")).toHaveText("Copied to clipboard");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
     "pip install --pre positorium",
   );
+});
+
+test("fixed posits and preserved assertions agree with WASM at every time cut", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.evaluate(() => document.fonts.ready);
+  const records = page.locator(".posit-card, .assertion-record");
+  const original = await records.evaluateAll((elements) =>
+    elements.map((el) => ({
+      // Compare positions relative to the figure, independently of scroll position.
+      y:
+        el.getBoundingClientRect().top -
+        el.closest("figure").getBoundingClientRect().top,
+      height: el.getBoundingClientRect().height,
+    })),
+  );
+  const immutable = await page
+    .locator(
+      ".posit-card, .assertion-source, .assertion-certainty, .assertion-record time",
+    )
+    .allTextContents();
+  const cuts = ["09:00", "09:05", "09:30", "09:31"];
+  for (const index of [0, 1, 2, 3, 1]) {
+    await page.locator(`[data-evidence-moment="${index}"]`).click();
+    await expect(records).toHaveCount(7);
+    for (const record of await records.all())
+      await expect(record).toBeVisible();
+    expect(
+      await page
+        .locator(
+          ".posit-card, .assertion-source, .assertion-certainty, .assertion-record time",
+        )
+        .allTextContents(),
+    ).toEqual(immutable);
+    expect(
+      await records.evaluateAll((elements) =>
+        elements.map((el) => ({
+          y:
+            el.getBoundingClientRect().top -
+            el.closest("figure").getBoundingClientRect().top,
+          height: el.getBoundingClientRect().height,
+        })),
+      ),
+    ).toEqual(original);
+
+    const shown = await page
+      .locator('.assertion-record[data-state="effective"]')
+      .evaluateAll((elements) =>
+        elements
+          .map((el) => [
+            JSON.stringify(
+              el
+                .closest("article")
+                .querySelector("h3")
+                .textContent.replace(/[“”]/g, ""),
+            ),
+            el.querySelector(".assertion-certainty").textContent,
+            `2026-01-12 ${el.querySelector("time").textContent}:00`,
+          ])
+          .sort(),
+      );
+    await page.locator("#query-editor").fill(`search ?claim = [
+      {(?company, status)}, ?assessment, *
+    ] in effect '2026-01-12 ${cuts[index]}:00', '2026-01-12 08:00:00'
+      via [{(?claim, posit), (?source, ascertains)}, ?certainty, ?asserted]
+    return ?assessment, ?certainty, ?asserted;`);
+    await run(page);
+    await page.getByRole("button", { name: "JSON", exact: true }).click();
+    const output = JSON.parse(await page.locator("#json-result").innerText());
+    const actual = output.result_sets[0].rows
+      .map((row) => row.map((cell) => cell.text))
+      .sort();
+    expect(shown).toEqual(actual);
+    await expect(page.locator("#evidence-count")).toHaveText(
+      `${actual.length} effective ${actual.length === 1 ? "assertion" : "assertions"}`,
+    );
+  }
+});
+
+test("timeline playback can be paused, interrupted, and finishes without looping", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.goto("/");
+  const play = page.locator("#evidence-play");
+  const slider = page.locator("#evidence-time");
+  await play.click();
+  await expect(slider).toHaveValue("0");
+  await expect(play).toHaveText("Pause");
+  await page.clock.fastForward(2600);
+  await expect(slider).toHaveValue("1");
+  await play.click();
+  await page.clock.fastForward(6000);
+  await expect(slider).toHaveValue("1");
+  await expect(play).toHaveAttribute("aria-pressed", "false");
+  await play.click();
+  await page.locator('[data-evidence-moment="2"]').click();
+  await page.clock.fastForward(6000);
+  await expect(slider).toHaveValue("2");
+  await expect(play).toHaveAttribute("aria-pressed", "false");
+  await play.click();
+  for (const index of [1, 2, 3]) {
+    await page.clock.fastForward(2600);
+    await expect(slider).toHaveValue(String(index));
+  }
+  await expect(play).toHaveText("Play changes");
+  await page.clock.fastForward(6000);
+  await expect(slider).toHaveValue("3");
 });
 
 test("the packaged full Studio runs locally and the Terrain workspace loads", async ({
@@ -157,7 +275,9 @@ test("the packaged full Studio runs locally and the Terrain workspace loads", as
   );
   await page.locator("#runBtn").click();
   await expect(page.locator("#statusBar")).toContainText("Query complete");
-  await expect(page.locator("#resultsTable tbody")).toContainText("needs review");
+  await expect(page.locator("#resultsTable tbody")).toContainText(
+    "needs review",
+  );
   await page.locator("[data-workspace=terrain]").click();
   await expect(page.locator("#terrainView")).toBeVisible();
   await expect(page.locator("#terrainSourceText")).toContainText(
