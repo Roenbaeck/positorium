@@ -463,14 +463,8 @@ fn compile_branch(
         let available = domains.keys().map(String::as_str).collect();
         let access = access_path(view, pattern, &available);
         let estimated_candidates = if pattern.effect.is_some() {
-            [
-                crate::construct::POSIT_ROLE_ID,
-                crate::construct::ASCERTAINS_ROLE_ID,
-            ]
-            .iter()
-            .map(|role| view.role_posting(*role).map_or(0, RoaringTreemap::len))
-            .min()
-            .unwrap_or(0)
+            // A single target may have arbitrarily many sources and revisions.
+            view.assertion_candidate_bound()
         } else {
             let estimate = estimated_candidate_count(view, pattern, &anchors);
             if estimate == u64::MAX {

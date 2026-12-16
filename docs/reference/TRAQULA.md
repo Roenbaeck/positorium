@@ -512,6 +512,14 @@ Resolution then retains every equal or incomparable maximum at both temporal
 stages. Target value and time predicates run after this reduction, so they
 cannot resurrect older matching evidence.
 
+When a target role, a bound appearance or a complete appearance set narrows
+the search, the engine can follow the matching target identities to their
+assertions. It retains the full history of each selected set across sources.
+Unbound searches resolve the entire assertion body. Both paths check malformed
+assertions and missing targets at the assertion cutoff, even outside the
+requested sets. The assertion candidate estimate in `explain` remains a
+store-wide upper bound because a single target may have many assertions.
+
 Use `via` when provenance must be visible or correlated with another pattern:
 
 ```traqula
@@ -710,12 +718,12 @@ change between releases. Use a deadline as well when wall-clock time matters.
 The memory cap bounds **simultaneously reserved query workspace**. Accounting
 includes owned bindings and literal tokens, candidate postings and full-scan
 identities, materialized relations, distinct seen-state, ordering buffers,
-temporal scratch, fallback identity sets, and retained effective-cut cache
-entries. Reservations are released as operators finish, so memory can be reused
-by the next search. Vector capacity and owned payload are charged explicitly;
-trees, hash sets, bitmaps, and temporal scratch use conservative per-entry
-allowances. This is an accounting model, not a measurement or hard limit on
-process RSS or every allocator request.
+temporal scratch, fallback identity sets, and cached effective evidence for
+each pair of cuts and target restriction. Operators release reservations as
+they finish so the next search can reuse the memory. The engine charges vector
+capacity and owned payload explicitly. Trees, hash sets, bitmaps, and temporal
+scratch use conservative per-entry allowances. These reservations do not
+measure or cap process RSS or individual allocator requests.
 
 Shared database objects, parsing/planning, mutation staging, and caller-owned
 output buffers are outside these query budgets. Built-in collecting APIs also

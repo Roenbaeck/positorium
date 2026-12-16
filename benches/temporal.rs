@@ -153,7 +153,91 @@ fn effect_cut() -> EffectCut {
     EffectCut::new(Time::new_end_of_time(), Time::new_end_of_time())
 }
 
+#[cfg(feature = "persistence")]
+fn mixed_evidence(unrelated: usize) -> (Database, super::TemporaryStore) {
+    use std::fmt::Write;
+
+    let store = super::TemporaryStore::new("selective-effect");
+    let db = Database::new(store.mode()).unwrap();
+    let mut script = String::from(
+        r#"add role alt_value, metric, segment, name;
+           add posit [{(+source, name)}, "parameters", @BOT],
+                     [{(+other, name)}, "observations", @BOT],
+                     [{(+parameter, alt_value)}, 160, '2027-01']
+                         and assert by source with 100% at '2028-12';"#,
+    );
+    for start in (0..unrelated).step_by(2_000) {
+        script.push_str("add posit ");
+        for i in start..(start + 2_000).min(unrelated) {
+            let month = i % 1_000;
+            let metric = if month == 0 { "+" } else { "" };
+            let segment = if i == 0 { "+" } else { "" };
+            write!(
+                script,
+                "[{{({metric}m{}, metric), ({segment}s, segment)}}, {i}, '{}-{:02}'] \
+                 and assert by other with 100% at '2028-12',",
+                i / 1_000,
+                1943 + month / 12,
+                1 + month % 12,
+            )
+            .unwrap();
+        }
+        script.push(';');
+    }
+    db.execute(&script).unwrap();
+    (db, store)
+}
+
+// Infer peak reserved workspace from the smallest successful memory cap.
+// Run once per fixture, outside the timed queries.
+#[cfg(feature = "persistence")]
+fn peak_workspace(db: &Database, query: &str) -> u64 {
+    let (mut low, mut high) = (0_u64, u64::MAX);
+    while low < high {
+        let middle = low.midpoint(high);
+        let mut options = positorium::ExecutionOptions::default();
+        options.query_limits.max_memory_bytes = Some(middle);
+        match db.execute_one_with_options(query, options) {
+            Ok(_) => high = middle,
+            Err(positorium::DatabaseError::ResourceLimit {
+                resource: "query memory bytes",
+                ..
+            }) => low = middle + 1,
+            Err(error) => panic!("{error}"),
+        }
+    }
+    low
+}
+
+#[cfg(feature = "persistence")]
+fn selective_effect(c: &mut Criterion) {
+    const QUERY: &str =
+        "search [{(*, alt_value)}, ?value, *] in effect '2028-12', '2027-01' return ?value;";
+    let mut group = c.benchmark_group("temporal/selective_effect");
+    for unrelated in [0, 2_000, 50_000] {
+        let fixture = OnceCell::new();
+        group.bench_function(BenchmarkId::from_parameter(unrelated), |b| {
+            let (db, _store) = fixture.get_or_init(|| {
+                let (db, store) = mixed_evidence(unrelated);
+                let result = db.execute_one(QUERY).unwrap();
+                assert_eq!(result.row_count, 1);
+                assert_eq!(result.rows[0][0].text, "160");
+                let bytes = peak_workspace(&db, QUERY);
+                eprintln!(
+                    "selective effect with {unrelated} unrelated assertions reserved {bytes} bytes"
+                );
+                (db, store)
+            });
+            b.iter(|| black_box(db.execute_one(black_box(QUERY)).unwrap()));
+        });
+    }
+    group.finish();
+}
+
 pub fn benchmarks(c: &mut Criterion) {
+    #[cfg(feature = "persistence")]
+    selective_effect(c);
+
     let mut query = c.benchmark_group("temporal/query");
     for layout in [
         Layout::Independent,

@@ -1,7 +1,7 @@
 use super::budget::{BudgetVec, Reservation, Workspace, sort_work};
 use super::*;
 use crate::construct::{Appearance, AppearanceSet, Posit, Role};
-use crate::effect::{EffectCut, EffectiveSlice};
+use crate::effect::{EffectCut, EffectScope, EffectiveSlice};
 use pest::iterators::Pair;
 use roaring::RoaringTreemap;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -381,11 +381,11 @@ impl Workspace for StructuralMatch {
 }
 
 struct CachedSlice {
-    slice: Arc<EffectiveSlice>,
+    slice: EffectiveSlice,
     _memory: Reservation,
 }
 
-type EffectCache = HashMap<EffectCut, CachedSlice>;
+type EffectCache = HashMap<(EffectCut, EffectScope), CachedSlice>;
 
 pub(super) fn execute(
     view: &ReadView,
@@ -1657,6 +1657,17 @@ fn indexed_literal<'a>(view: &ReadView, pattern: &'a PositPattern) -> Option<&'a
     }
 }
 
+fn bound_thing(slot: &ThingSlot, input: &Binding) -> Option<Thing> {
+    match slot {
+        ThingSlot::Identity(id) => Some(*id),
+        ThingSlot::Variable(name) | ThingSlot::LegacyVariable(name) => match input.get(name) {
+            Some(BoundValue::Thing(id) | BoundValue::Posit(id)) => Some(*id),
+            _ => None,
+        },
+        ThingSlot::Wildcard | ThingSlot::OneOf(_) => None,
+    }
+}
+
 fn estimated_candidate_count(view: &ReadView, pattern: &PositPattern, anchors: &Binding) -> u64 {
     let literal = indexed_literal(view, pattern).map(|v| {
         view.value_posting(v.nominal_fingerprint())
@@ -1669,14 +1680,7 @@ fn estimated_candidate_count(view: &ReadView, pattern: &PositPattern, anchors: &
         .and_then(|name| anchors.get(name))
         .map(|_| 1);
     let things = pattern.appearances.members.iter().filter_map(|m| {
-        let id = match &m.thing {
-            ThingSlot::Identity(id) => *id,
-            ThingSlot::Variable(name) => match anchors.get(name) {
-                Some(BoundValue::Thing(id) | BoundValue::Posit(id)) => *id,
-                _ => return None,
-            },
-            _ => return None,
-        };
+        let id = bound_thing(&m.thing, anchors)?;
         let role = match &m.role {
             RoleSlot::Named(name) => view.normalized_role(name),
             _ => None,
@@ -1864,6 +1868,66 @@ fn deferred_temporal_fields<'a>(pattern: &'a PositPattern) -> HashSet<&'a str> {
     deferred
 }
 
+// Both temporal maxima are partitioned by the entire target appearance set.
+// Choose one structural posting that covers every possible matching set.
+fn effect_scope(
+    view: &ReadView,
+    pattern: &AppearanceSetPattern,
+    input: &Binding,
+    execution: &ExecutionContext,
+) -> Result<EffectScope, DatabaseError> {
+    if let Some(name) = &pattern.binding
+        && let Some(BoundValue::AppearanceSet(set)) = input.get(name)
+    {
+        return Ok(EffectScope::Set(Arc::clone(set)));
+    }
+
+    let mut best = EffectScope::All;
+    let mut smallest = view.assertion_candidate_bound();
+    let mut exact = !pattern.open && !pattern.any && !pattern.members.is_empty();
+    let mut members = Vec::new();
+    let mut scratch = execution.workspace(|| 0)?;
+    for member in &pattern.members {
+        execution.work(1)?;
+        let (constrained, role) = indexed_role(view, &member.role, input)?;
+        let Some(role) = role else {
+            if constrained {
+                return Ok(EffectScope::Empty);
+            }
+            exact = false;
+            continue;
+        };
+        let (count, scope) = if let Some(thing) = bound_thing(&member.thing, input) {
+            if exact {
+                scratch.grow(96)?;
+                members.push(Arc::new(Appearance::new(thing, Arc::clone(&role))));
+            }
+            (
+                view.thing_candidate_count(thing, Some(&role), |_| true),
+                EffectScope::Member(thing, role),
+            )
+        } else {
+            exact = false;
+            (
+                view.role_posting(role.role())
+                    .map_or(0, RoaringTreemap::len),
+                EffectScope::Role(role.role()),
+            )
+        };
+        if count <= smallest {
+            smallest = count;
+            best = scope;
+        }
+    }
+    if exact {
+        execution.work(sort_work(members.len(), 1))?;
+        return Ok(AppearanceSet::new(members)
+            .and_then(|set| view.canonical_set(&set))
+            .map_or(EffectScope::Empty, EffectScope::Set));
+    }
+    Ok(best)
+}
+
 fn evaluate_effect_pattern(
     view: &ReadView,
     pattern: &PositPattern,
@@ -1877,35 +1941,35 @@ fn evaluate_effect_pattern(
         resolve_cutoff(&effect.assertion_cutoff, input)?,
         resolve_cutoff(&effect.appearance_cutoff, input)?,
     );
-    let slice = if let Some(slice) = effect_cache.get(&cut) {
-        Arc::clone(&slice.slice)
-    } else {
-        let mut memory = execution.workspace(|| 0)?;
-        let resolved = Arc::new(crate::effect::resolve_budgeted(
-            view,
-            cut.clone(),
-            crate::effect::EffectLimits::default(),
-            |units| execution.work(units),
-            |bytes| memory.resize(bytes),
-            |id| execution.trace_read(id),
-        )?);
-        memory.resize(
-            (resolved.assertions().len() as u64)
-                .saturating_mul(2 * size_of::<crate::effect::EffectiveAssertion>() as u64)
-                .saturating_add(256),
-        )?;
-        effect_cache.insert(
-            cut,
-            CachedSlice {
-                slice: Arc::clone(&resolved),
+    let scope = effect_scope(view, &pattern.appearances, input, execution)?;
+    let cached = match effect_cache.entry((cut, scope)) {
+        Entry::Occupied(entry) => entry.into_mut(),
+        Entry::Vacant(entry) => {
+            let (cut, scope) = entry.key();
+            let mut memory = execution.workspace(|| 0)?;
+            let resolved = crate::effect::resolve_budgeted(
+                view,
+                cut.clone(),
+                scope,
+                crate::effect::EffectLimits::default(),
+                |units| execution.work(units),
+                |bytes| memory.resize(bytes),
+                |id| execution.trace_read(id),
+            )?;
+            memory.resize(
+                (resolved.assertions().len() as u64)
+                    .saturating_mul(2 * size_of::<crate::effect::EffectiveAssertion>() as u64)
+                    .saturating_add(256),
+            )?;
+            entry.insert(CachedSlice {
+                slice: resolved,
                 _memory: memory,
-            },
-        );
-        resolved
+            })
+        }
     };
 
     let mut matched = BudgetVec::new(&execution.budget);
-    for evidence in slice.assertions() {
+    for evidence in cached.slice.assertions() {
         execution.work(1)?;
         let target = evidence.target();
         for binding in match_appearance_set(

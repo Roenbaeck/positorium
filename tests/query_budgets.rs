@@ -255,6 +255,62 @@ fn budgets_exclude_explain_and_mutations_without_rolling_back_prior_commands() {
 }
 
 #[test]
+fn narrow_effect_queries_keep_their_workspace_as_unrelated_evidence_grows() {
+    let db = Database::memory().unwrap();
+    let engine = Engine::new(&db);
+    engine
+        .execute(
+            "add role alt_value, metric, segment, chosen_metric, chosen_segment; \
+         add posit [{(+parameter, alt_value)}, 160, '2027-01'] \
+                       and assert by +source with 100% at '2028-12', \
+                   [{(+m, chosen_metric), (+s, chosen_segment)}, 1, @BOT], \
+                   [{(m, metric), (s, segment)}, 160, '2027-01'] \
+                       and assert by source with 100% at '2028-12';",
+        )
+        .unwrap();
+    let queries = [
+        "search [{(*, alt_value)}, ?v, *] in effect '2028-12', '2027-01' return ?v;",
+        "search [{(?m, chosen_metric), (*, chosen_segment)}, *, *], \
+                [{(?m, metric), ...}, ?v, *] in effect '2028-12', '2027-01' return ?v;",
+        "search [{(?m, chosen_metric), (?s, chosen_segment)}, *, *], \
+                [{(?s, segment), (?m, metric)}, ?v, *] in effect '2028-12', '2027-01' return ?v;",
+    ];
+    let caps = queries.map(|q| minimum_memory(&engine, q));
+    let mut script = String::from("add posit ");
+    for i in 0..256 {
+        script.push_str(&format!(
+            "[{{(+m{i}, metric), (+s{i}, segment)}}, {i}, '2026'] \
+                 and assert by +source{i} with 100% at '2028-12',"
+        ));
+    }
+    script.push(';');
+    engine.execute(&script).unwrap();
+    for (query, cap) in queries.into_iter().zip(caps) {
+        assert_eq!(minimum_memory(&engine, query), cap);
+        let result = engine
+            .execute_collect_with_options(query, options(Some(100), Some(cap)))
+            .unwrap();
+        assert_eq!(result.rows, vec![vec!["160".to_owned()]]);
+        resource(
+            engine
+                .execute_collect_with_options(query, options(None, Some(cap - 1)))
+                .unwrap_err(),
+            "query memory bytes",
+            cap - 1,
+        );
+    }
+    let all = "search [*, ?v, *] in effect '2028-12', '2027-01' return ?v;";
+    assert_eq!(engine.execute_collect(all).unwrap().row_count, 258);
+    resource(
+        engine
+            .execute_collect_with_options(all, options(Some(100), None))
+            .unwrap_err(),
+        "query work units",
+        100,
+    );
+}
+
+#[test]
 fn effective_resolution_and_cached_distinct_cuts_share_the_budget() {
     let db = Database::new(PersistenceMode::InMemory).unwrap();
     let engine = Engine::new(&db);

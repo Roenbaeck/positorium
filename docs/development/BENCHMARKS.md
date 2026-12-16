@@ -12,6 +12,35 @@ floor across several atomic batch sizes, physical size at two scales, warm
 startup replay, full and selective query shapes, historical selection, and both
 dense and sparse bitmap construction.
 
+## 2026-12-16 selective information in effect
+
+The [issue #11](https://github.com/Roenbaeck/positorium/issues/11) workload
+looks up one asserted `alt_value` at assertion month `2028-12` and appearance
+month `2027-01`. A second source supplies 1,000 monthly observations per
+metric, each with a metric and segment appearance. The fixture writes batches
+of 2,000 and keeps the persistent store open. Each search must return one row
+with value `160`.
+
+| Unrelated assertions | Candidates before | Candidates after | Peak bytes before | Peak bytes after | Time before | Time after |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 1 | 1 | 2,918 | 2,406 | 8.97 µs | 9.12 µs |
+| 2,000 | 2,001 | 1 | 5,136,698 | 2,406 | 378.26 µs | 9.10 µs |
+| 50,000 | 50,001 | 1 | 128,480,698 | 2,406 | 14.19 ms | 9.27 µs |
+
+These are Criterion point estimates on an Apple M1 Pro with Rust 1.98.0,
+using the same harness on `6f80a48` and the scoped resolver. Timings include
+parsing, planning, resolution and result collection. The harness finds the
+smallest successful workspace cap before timing. The comparison also sampled
+`EffectiveSlice::counters().assertion_candidates` during those untimed calls.
+Peak bytes represent query reservations. The control with no unrelated data
+cost about 0.15 µs more. The gain depends on how much unrelated evidence the
+target restriction excludes.
+
+```sh
+cargo bench --locked --no-default-features --features persistence --bench benchmark -- \
+  'temporal/selective_effect' --warm-up-time 1 --measurement-time 2 --sample-size 20 --noplot
+```
+
 ## 2026-11-06 query budget accounting
 
 The same 33 incremental workloads now also run as `query_budgets/*` with both

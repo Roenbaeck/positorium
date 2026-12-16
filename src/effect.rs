@@ -5,7 +5,8 @@
 //! or select an accepted truth.
 
 use crate::construct::{
-    ASCERTAINS_ROLE_ID, Database, OtherHasher, POSIT_ROLE_ID, Posit, ReadView, Thing,
+    ASCERTAINS_ROLE_ID, Appearance, AppearanceSet, Database, OtherHasher, POSIT_ROLE_ID, Posit,
+    ReadView, Role, Thing,
 };
 use crate::datatype::Time;
 use crate::datatype::temporal::{Frontier, Work, retain_maximal_by_key};
@@ -39,6 +40,17 @@ impl Default for EffectLimits {
 pub struct EffectCut {
     assertion_time: Time,
     appearance_time: Time,
+}
+
+/// Each restriction selects whole appearance sets. No target value, time,
+/// individual posit identity or assertion field can exclude a competitor.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum EffectScope {
+    All,
+    Empty,
+    Role(Thing),
+    Member(Thing, Arc<Role>),
+    Set(Arc<AppearanceSet>),
 }
 
 impl EffectCut {
@@ -149,6 +161,7 @@ impl Database {
         resolve_budgeted(
             &self.read_view(),
             cut,
+            &EffectScope::All,
             limits,
             |_| Ok(()),
             |_| Ok(()),
@@ -160,6 +173,7 @@ impl Database {
 pub(crate) fn resolve_budgeted(
     view: &ReadView,
     cut: EffectCut,
+    scope: &EffectScope,
     limits: EffectLimits,
     mut check: impl FnMut(u64) -> Result<(), DatabaseError>,
     mut reserve: impl FnMut(u64) -> Result<(), DatabaseError>,
@@ -167,7 +181,7 @@ pub(crate) fn resolve_budgeted(
 ) -> Result<EffectiveSlice, DatabaseError> {
     check(1)?;
     let (assertion_identities, mut workspace) =
-        assertion_candidates(view, &mut check, &mut reserve)?;
+        assertion_candidates(view, scope, &mut check, &mut reserve)?;
     let mut counters = EffectCounters {
         assertion_candidates: assertion_identities.len(),
         ..EffectCounters::default()
@@ -188,20 +202,8 @@ pub(crate) fn resolve_budgeted(
                 "assertion index contains identity {identity} without a literal posit"
             ))
         })?;
-        let appearances = assertion.appearance_set();
-        if appearances.appearances().len() != 2 {
-            continue;
-        }
-        let mut target_identity = None;
-        let mut positor = None;
-        for appearance in appearances.appearances() {
-            match appearance.role().role() {
-                POSIT_ROLE_ID => target_identity = Some(appearance.thing()),
-                ASCERTAINS_ROLE_ID => positor = Some(appearance.thing()),
-                _ => {}
-            }
-        }
-        let (Some(target_identity), Some(positor)) = (target_identity, positor) else {
+        let Some((target_identity, positor)) = assertion.appearance_set().assertion_parties()
+        else {
             continue;
         };
         if !assertion
@@ -344,6 +346,65 @@ pub(crate) fn resolve_budgeted(
 
 fn assertion_candidates(
     view: &ReadView,
+    scope: &EffectScope,
+    check: &mut impl FnMut(u64) -> Result<(), DatabaseError>,
+    reserve: &mut impl FnMut(u64) -> Result<(), DatabaseError>,
+) -> Result<(RoaringTreemap, u64), DatabaseError> {
+    if matches!(scope, EffectScope::All) {
+        return all_assertion_candidates(view, check, reserve);
+    }
+
+    let unchecked = view.unchecked_assertions();
+    check(unchecked.len())?;
+    let mut workspace = unchecked.len().saturating_mul(512).saturating_add(256);
+    reserve(workspace)?;
+    let mut candidates = unchecked.clone();
+    let posit_role = view
+        .normalized_role("posit")
+        .ok_or_else(|| DatabaseError::Invariant("built-in posit role is missing".into()))?;
+    // Follow (target, posit) to every source's assertion history, including
+    // revisions and zeroes. The target postings themselves stay borrowed.
+    let mut visit = |target| -> Result<(), DatabaseError> {
+        check(1)?;
+        let appearance = Appearance::new(target, Arc::clone(&posit_role));
+        for set in view.matching_appearance_sets(&appearance, |s| s.assertion_parties().is_some()) {
+            let posting = view
+                .set_posting(set)
+                .ok_or_else(|| DatabaseError::Invariant("assertion set has no posting".into()))?;
+            check(posting.len())?;
+            workspace = workspace.saturating_add(posting.len().saturating_mul(512));
+            reserve(workspace)?;
+            posting.union_into(&mut candidates);
+        }
+        Ok(())
+    };
+    match scope {
+        EffectScope::Role(id) => {
+            if let Some(targets) = view.role_posting(*id) {
+                targets.iter().try_for_each(visit)?;
+            }
+        }
+        EffectScope::Set(set) => {
+            if let Some(targets) = view.set_posting(set) {
+                targets.iter().try_for_each(visit)?;
+            }
+        }
+        EffectScope::Member(thing, role) => {
+            let appearance = Appearance::new(*thing, Arc::clone(role));
+            for set in view.matching_appearance_sets(&appearance, |_| true) {
+                if let Some(targets) = view.set_posting(set) {
+                    targets.iter().try_for_each(&mut visit)?;
+                }
+            }
+        }
+        EffectScope::Empty => {}
+        EffectScope::All => unreachable!(),
+    }
+    Ok((candidates, workspace))
+}
+
+fn all_assertion_candidates(
+    view: &ReadView,
     check: &mut impl FnMut(u64) -> Result<(), DatabaseError>,
     reserve: &mut impl FnMut(u64) -> Result<(), DatabaseError>,
 ) -> Result<(RoaringTreemap, u64), DatabaseError> {
@@ -375,4 +436,73 @@ fn count_comparison(
         });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scoped_resolution_counts_all_revisions_and_checks_limits_during_lookup() {
+        let db = Database::memory().unwrap();
+        db.execute(
+            "add role wanted, other; \
+             add posit +target [{(+x, wanted)}, 1, @BOT] and assert by +source with 90% at '2020'; \
+             add posit [{(target, posit), (source, ascertains)}, 0%, '2021'], \
+                       [{(x, wanted)}, 2, '2022'] and assert by source with 80% at '2023', \
+                       [{(x, other)}, 3, @BOT] and assert by source with 100% at @BOT;",
+        )
+        .unwrap();
+        let view = db.read_view();
+        let scope = EffectScope::Role(view.role("wanted").unwrap().role());
+        let cut = EffectCut::new(Time::new_end_of_time(), Time::new_end_of_time());
+        let resolve = |limit| {
+            resolve_budgeted(
+                &view,
+                cut.clone(),
+                &scope,
+                EffectLimits {
+                    assertion_candidates: limit,
+                    ..Default::default()
+                },
+                |_| Ok(()),
+                |_| Ok(()),
+                |_| Ok(()),
+            )
+        };
+        assert_eq!(
+            db.information_in_effect(cut.clone())
+                .unwrap()
+                .counters()
+                .assertion_candidates,
+            4
+        );
+        let counters = resolve(3).unwrap().counters();
+        assert_eq!(counters.assertion_candidates, 3);
+        assert_eq!(counters.retractions, 1);
+        assert_eq!(counters.effective_assertions, 1);
+        assert!(matches!(
+            resolve(2),
+            Err(DatabaseError::ResourceLimit {
+                resource: "effective assertion candidates",
+                limit: 2,
+            })
+        ));
+
+        let mut work = 0;
+        let cancelled = assertion_candidates(
+            &view,
+            &scope,
+            &mut |units| {
+                work += units;
+                if work > 1 {
+                    Err(DatabaseError::Cancelled)
+                } else {
+                    Ok(())
+                }
+            },
+            &mut |_| Ok(()),
+        );
+        assert!(matches!(cancelled, Err(DatabaseError::Cancelled)));
+    }
 }

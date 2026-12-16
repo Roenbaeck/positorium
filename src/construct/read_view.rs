@@ -1,6 +1,6 @@
 use super::{Appearance, AppearanceSet, Database, OtherHasher, Posit, Role, Thing};
 use crate::error::DatabaseError;
-use crate::literal::LiteralValue;
+use crate::literal::{LiteralFamily, LiteralValue};
 use roaring::RoaringTreemap;
 use rpds::{HashTrieMapSync, HashTrieSetSync};
 use seahash::SeaHasher;
@@ -162,6 +162,9 @@ pub(crate) struct ReadView {
     appearance_sets: Index<Arc<Appearance>, AppearanceSets>,
     set_posits: Index<Arc<AppearanceSet>, SetPosting>,
     role_posits: Index<Thing, RoaringTreemap>,
+    // Narrow effect queries must still diagnose malformed and dangling
+    // assertions at the requested assertion cut, even outside the target set.
+    unchecked_assertions: RoaringTreemap,
     value_posits: Index<u64, SetPosting>,
     role_families: Index<Thing, u8>,
     value_families: u8,
@@ -199,6 +202,9 @@ impl ReadView {
         let family = posit.value().family().nominal_mask();
         self.value_families |= family;
         let set = posit.appearance_set();
+        if self.assertion_needs_validation(&posit) {
+            self.unchecked_assertions.insert(identity);
+        }
         let new_set = self.set_posits.get(&set).is_none();
         if let Some(posting) = self.set_posits.get_mut(&set) {
             posting.insert(identity);
@@ -238,6 +244,25 @@ impl ReadView {
             }
         }
         self.posits.insert_mut(identity, posit);
+    }
+
+    fn assertion_needs_validation(&self, posit: &Posit<LiteralValue>) -> bool {
+        posit
+            .appearance_set
+            .assertion_parties()
+            .is_some_and(|(target, _)| {
+                posit.value().family() != LiteralFamily::Certainty
+                    || !self.posits.contains_key(&target)
+            })
+    }
+
+    #[cfg(feature = "persistence")]
+    pub(super) fn finish_replay(&mut self) {
+        // A valid assertion can precede its target in a restored store.
+        self.unchecked_assertions = std::mem::take(&mut self.unchecked_assertions)
+            .into_iter()
+            .filter(|id| self.assertion_needs_validation(&self.posits[id]))
+            .collect();
     }
 
     pub(crate) fn role(&self, name: &str) -> Option<Arc<Role>> {
@@ -289,6 +314,21 @@ impl ReadView {
 
     pub(crate) fn role_posting(&self, role: Thing) -> Option<&RoaringTreemap> {
         self.role_posits.get(&role)
+    }
+
+    pub(crate) fn unchecked_assertions(&self) -> &RoaringTreemap {
+        &self.unchecked_assertions
+    }
+
+    pub(crate) fn assertion_candidate_bound(&self) -> u64 {
+        let count = |role| self.role_posting(role).map_or(0, RoaringTreemap::len);
+        count(super::POSIT_ROLE_ID).min(count(super::ASCERTAINS_ROLE_ID))
+    }
+
+    pub(crate) fn canonical_set(&self, set: &AppearanceSet) -> Option<Arc<AppearanceSet>> {
+        self.set_posits
+            .get_key_value(set)
+            .map(|(key, _)| Arc::clone(key))
     }
 
     pub(crate) fn set_posting(&self, set: &Arc<AppearanceSet>) -> Option<&SetPosting> {
@@ -412,6 +452,33 @@ impl Drop for ScriptView<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "persistence")]
+    #[test]
+    fn replay_keeps_only_malformed_and_still_dangling_assertions_for_validation() {
+        let db = Database::memory().unwrap();
+        db.execute(
+            "add role status; \
+             add posit +target [{(+x, status)}, 1, @BOT] and assert by +source with 90% at @BOT; \
+             add posit [{(target, posit), (source, ascertains)}, 1, @BOT], \
+                       [{(+missing, posit), (source, ascertains)}, 90%, @BOT];",
+        )
+        .unwrap();
+        let original = db.read_view();
+        let mut ids: Vec<_> = original.posit_ids().collect();
+        ids.sort_unstable();
+        let mut replay = ReadView::default();
+        for id in ids.into_iter().rev() {
+            replay.insert_posit(original.posit(id).unwrap());
+        }
+        assert_eq!(replay.unchecked_assertions().len(), 3);
+        replay.finish_replay();
+        assert_eq!(replay.unchecked_assertions().len(), 2);
+        assert_eq!(
+            replay.unchecked_assertions(),
+            original.unchecked_assertions()
+        );
+    }
 
     #[test]
     fn out_of_order_replay_invalidates_only_the_new_views_manifest() {

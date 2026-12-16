@@ -12,6 +12,119 @@ fn cut(assertion: &str, appearance: &str) -> EffectCut {
 }
 
 #[test]
+fn scoped_effect_matches_unrestricted_evidence_as_a_bag_at_both_cuts() {
+    let db = Database::memory().unwrap();
+    db.execute(
+        r#"add role status, site, selected, note;
+           add posit [{(+x, selected)}, 1, @BOT], [{(+y, selected)}, 2, @BOT],
+                     [{(x, status), (+s, site)}, "old", '2020-01-01']
+                         and assert by +a with 80% at '2020-02-01',
+                     [{(y, status), (s, site)}, "other", '2020-01-01']
+                         and assert by a with 85% at '2020-02-01';
+           add posit +new [{(x, status), (s, site)}, "new", '2021-01-01']
+                         and assert by a with 70% at '2021-02-01';
+           add posit [{(new, posit), (a, ascertains)}, 90%, '2021-03-01'],
+                     [{(new, posit), (+b, ascertains)}, 60%, '2021-03-01'],
+                     [{(new, posit), (a, ascertains)}, 0%, '2021-04-01'],
+                     [{(new, posit), (a, ascertains), (s, note)}, 1, @BOT],
+                     [{(x, status), (s, site)}, "tie", '2022-01-01']
+                         and assert by a with 50% at '2023-01-01',
+                     [{(x, status), (s, site)}, "alternative", '2022-01-01']
+                         and assert by a with 55% at '2023-01-01',
+                     +overlap [{(x, status), (s, site)}, "overlap", '2022']
+                         and assert by a with 65% at '2023-01-01',
+                     [{(x, note)}, "unrelated", @BOT]
+                         and assert by a with 100% at @BOT;
+           add posit [{(overlap, posit), (a, ascertains)}, 70%, '2023-01-01'],
+                     [{(overlap, posit), (a, ascertains)}, 75%, '2023'];"#,
+    )
+    .unwrap();
+
+    for (asserted, appeared, count) in [
+        ("2021-03-15", "2020-12-31", 2),
+        ("2021-03-15", "2021-12-31", 3), // Two sources for "new".
+        ("2021-04-15", "2021-12-31", 3), // Only a returns to "old".
+        ("2024-01-01", "2024-01-01", 7), // Tied and overlapping maxima at both stages.
+    ] {
+        let full = db.information_in_effect(cut(asserted, appeared)).unwrap();
+        let mut expected = full
+            .assertions()
+            .iter()
+            .filter(|row| {
+                row.target()
+                    .appearance_set()
+                    .appearances()
+                    .iter()
+                    .any(|a| a.role().name() == "status")
+            })
+            .map(|row| {
+                vec![
+                    row.target_identity().to_string(),
+                    row.target().value().token().to_owned(),
+                    row.target().time().to_string(),
+                    row.assertion_identity().to_string(),
+                    row.positor().to_string(),
+                    row.certainty().token().to_owned(),
+                    row.assertion_time().to_string(),
+                ]
+            })
+            .collect::<Vec<_>>();
+        expected.sort();
+        assert_eq!(expected.len(), count);
+
+        for pattern in [
+            "?p = [{(*, status), ...}, ?v, ?t]",
+            "[{(?x, selected)}, *, *], ?p = [{(?x, status), (*, site)}, ?v, ?t]",
+            "[{(?x, ?r), (?s, site)}, *, '2020-01-01'], ?p = [{(?s, site), (?x, ?r)}, ?v, ?t]",
+            "[?set = {(*, status), (*, site)}, *, '2020-01-01'], ?p = [?set = *, ?v, ?t]",
+        ] {
+            let query = format!(
+                "search {pattern} in effect '{asserted}', '{appeared}' \
+                 via ?a = [{{(?p, posit), (?source, ascertains)}}, ?c, ?at] \
+                 return ?p, ?v, ?t, ?a, ?source, ?c, ?at;"
+            );
+            let mut rows = db
+                .execute_one(&query)
+                .unwrap()
+                .rows
+                .into_iter()
+                .map(|row| row.into_iter().map(|cell| cell.text).collect::<Vec<_>>())
+                .collect::<Vec<_>>();
+            rows.sort();
+            assert_eq!(rows, expected, "{query}");
+        }
+    }
+}
+
+#[test]
+fn unrelated_invalid_assertions_still_fail_at_the_assertion_cut() {
+    for (target, value, message) in [
+        ("target", "1", "require a certainty literal"),
+        ("+missing", "100%", "target posit"),
+    ] {
+        let db = Database::memory().unwrap();
+        db.execute(&format!(
+            "add role status, other; \
+             add posit [{{(+x, status)}}, 1, @BOT] and assert by +source with 90% at @BOT, \
+                       +target [{{(x, other)}}, 2, @BOT]; \
+             add posit [{{({target}, posit), (source, ascertains)}}, {value}, '2025'];"
+        ))
+        .unwrap();
+        for role in ["status", "absent"] {
+            let query = |year| {
+                format!("search [{{(*, {role})}}, ?v, *] in effect '{year}', @EOT return ?v;")
+            };
+            assert_eq!(
+                db.execute_one(&query(2024)).unwrap().row_count,
+                usize::from(role == "status")
+            );
+            let error = db.execute_one(&query(2026)).unwrap_err();
+            assert!(error.to_string().contains(message), "{error}");
+        }
+    }
+}
+
+#[test]
 fn resolver_applies_retractions_and_both_grouped_maxima() {
     let database = Database::new(PersistenceMode::InMemory).unwrap();
     Engine::new(&database)
@@ -164,12 +277,17 @@ fn target_matching_happens_after_resolution_and_via_exposes_provenance() {
         )
         .unwrap();
 
-    let filtered = engine
-        .execute_collect(
-            "search [{(?case, status)}, \"wanted\", ?appeared] in effect '2022-01-01', '2022-01-01' return ?case, ?appeared;",
-        )
-        .unwrap();
-    assert!(filtered.rows.is_empty());
+    for pattern in [
+        r#"[{(?case, status)}, "wanted", *]"#,
+        "[{(?case, status)}, *, '2020-01-01']",
+        r#"?old = [{(?case, status)}, "wanted", *], ?old = [{(?case, status)}, *, *]"#,
+    ] {
+        let query = format!("search {pattern} in effect '2022-01-01', '2022-01-01' return ?case;");
+        assert!(
+            engine.execute_collect(&query).unwrap().rows.is_empty(),
+            "{query}"
+        );
+    }
 
     let result = engine
         .execute_collect(

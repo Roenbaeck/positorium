@@ -411,6 +411,14 @@ impl AppearanceSet {
     pub fn appearances(&self) -> &Vec<Arc<Appearance>> {
         &self.appearances
     }
+    /// Only the exact reserved pair is an assertion. Sets are sorted by Role ID.
+    pub(crate) fn assertion_parties(&self) -> Option<(Thing, Thing)> {
+        let [target, source] = self.appearances.as_slice() else {
+            return None;
+        };
+        (target.role.role() == POSIT_ROLE_ID && source.role.role() == ASCERTAINS_ROLE_ID)
+            .then_some((target.thing(), source.thing()))
+    }
     pub fn roles(&self) -> Vec<String> {
         let mut roles = Vec::new();
         for appearance in self.appearances.iter() {
@@ -933,6 +941,7 @@ impl Database {
                 });
             }
         }
+        view.finish_replay();
         for (identity, name) in BUILTIN_ROLES {
             self.ensure_builtin_role(view, identity, name)?;
         }
