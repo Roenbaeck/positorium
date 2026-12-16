@@ -189,7 +189,7 @@ All database exceptions derive from `PositoriumError`. Useful subclasses include
 The package exports `PYTHON_INTERFACE_VERSION`, `TRAQULA_VERSION`, and
 `TERRAIN_VERSION`. Python interface 1 is documented in
 [Contracts](../reference/CONTRACTS.md). The distribution version follows PEP
-440, so Cargo `0.3.0-beta.5` is installed as Python `0.3.0b5`.
+440, so Cargo `0.3.5-beta.10` is installed as Python `0.3.5b10`.
 
 ## Publishing a release
 
