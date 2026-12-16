@@ -671,9 +671,10 @@ always validates and collects all matching identities before presentation or
 fallback mutation. Static query errors and sort comparison errors still occur
 before metadata or rows are emitted.
 
-Incremental execution does not imply a constant-memory query: temporal patterns
-still reduce complete candidate histories, bitmap scans retain their candidate
-postings, full scans sort candidate identities, and `distinct` retains its seen
+Direct role, value and appearance-set scans iterate the posting in the pinned
+read view. Combining several sets for a bound Thing can still require a
+temporary bitmap. Temporal patterns reduce complete candidate histories,
+full scans sort candidate identities, and `distinct` retains its seen
 rows. Cancellation or operational errors may terminate a stream after earlier
 rows were delivered. The explained query's limit does not truncate its
 explanation. `EXPLAIN ANALYZE` is not implemented.
@@ -716,8 +717,8 @@ or exact CPU comparisons. Counts depend on the plan and implementation and may
 change between releases. Use a deadline as well when wall-clock time matters.
 
 The memory cap bounds **simultaneously reserved query workspace**. Accounting
-includes owned bindings and literal tokens, candidate postings and full-scan
-identities, materialized relations, distinct seen-state, ordering buffers,
+includes owned bindings and literal tokens, index iterators, temporary bitmaps,
+full-scan identities, materialized relations, distinct seen-state, ordering buffers,
 temporal scratch, fallback identity sets, and cached effective evidence for
 each pair of cuts and target restriction. Operators release reservations as
 they finish so the next search can reuse the memory. The engine charges vector
@@ -787,9 +788,25 @@ typed errors.
 
 ## Results and errors
 
-Result cells carry both a lossless text representation and a kind: Thing, Role,
-Posit, AppearanceSet, Literal, or Time. Native, HTTP, NDJSON, and WASM surfaces
-use the same structured result contract.
+Rust, Python, HTTP, SSE and WASM share the structured result format.
+Each result cell carries its exact `text` and a `kind` of `thing`, `role`, `posit`,
+`appearance_set`, `literal`, or `time`. Literal cells also carry `family`
+with one of `string`, `integer`, `decimal`, `certainty`, `json`, or `time`.
+The family belongs to the individual cell, so a column can contain several
+families. For example, a time in the value slot and a posit's appearance time
+have distinct representations.
+
+```json
+[
+  {"kind": "literal", "text": "95%", "family": "certainty"},
+  {"kind": "literal", "text": "'2024-05'", "family": "time"},
+  {"kind": "time", "text": "2024-05"}
+]
+```
+
+Query Studio and the website playground show the observed types under each
+column name. Only mixed columns show a badge beside each value. The label
+`time literal` identifies the value slot and `time` identifies the time slot.
 
 Parse errors, unknown variables, inconsistent variable domains, unsafe
 negation, invalid recall, unsupported comparisons, bad parameters, timeouts,

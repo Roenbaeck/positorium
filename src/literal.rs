@@ -10,7 +10,8 @@ use std::str::FromStr;
 mod json_pointer;
 pub(crate) use json_pointer::JsonPointer;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 #[repr(u8)]
 pub enum LiteralFamily {
     String = 1,
@@ -189,6 +190,15 @@ impl LiteralValue {
     /// equality. Imprecise temporal compatibility is handled by `Time`.
     pub fn possibly_equals(&self, other: &Self) -> Result<bool, String> {
         self.nominally_equals(other)
+    }
+}
+
+impl From<i64> for LiteralValue {
+    fn from(value: i64) -> Self {
+        Self {
+            token: value.to_string(),
+            family: LiteralFamily::Integer,
+        }
     }
 }
 

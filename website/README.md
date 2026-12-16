@@ -78,6 +78,11 @@ fictional. Every run uses a fresh in-memory database seeded from the welcome
 fixture; edits and mutations are discarded on the next run. The homepage stores
 no user data. The full Studio retains its existing browser-local editor settings.
 
+The playground and Studio share `positorium-results.js`. Table headers show the
+types present in each column. Only columns with multiple types show badges on
+individual cells. The renderer reads `family` from each result and
+falls back to `kind` for structural values and older servers.
+
 WASM runs in a module Web Worker. **Stop** terminates the worker; a 15-second
 timeout also terminates it, and the next run creates a new worker. Queries have a
 1,000,000-unit work budget, a 32 MiB accounted workspace budget, and 100 rows per

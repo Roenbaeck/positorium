@@ -57,7 +57,7 @@ def assemble(destination: Path, version: str) -> None:
         raise SystemExit("The Studio header changed; update its packaged homepage link.")
     studio = studio.replace(logo, '<a class="brand-mark" href="./" aria-label="Back to the Positorium website" title="Back to the website" style="text-decoration:none">P</a>')
     (destination / "studio.html").write_text(studio, encoding="utf-8")
-    for name in ("positorium.css", "positorium-terrain.css", "positorium-terrain.js"):
+    for name in ("positorium.css", "positorium-results.js", "positorium-terrain.css", "positorium-terrain.js"):
         shutil.copy2(ROOT / name, destination / name)
     (destination / "traqula").mkdir()
     for name in ("welcome.traqula", "blackthorn.traqula", "terrain.traqula"):

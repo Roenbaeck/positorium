@@ -6,7 +6,7 @@ SQLite prototype is deliberately excluded by D031.
 
 | Contract | Current version | Where it is carried |
 | --- | ---: | --- |
-| Crate API | `0.3` | Cargo package version. A 0.x minor release may contain documented beta breaks |
+| Crate API | `0.4` | Cargo package version. A 0.x minor release may contain documented beta breaks |
 | Store | `1.0` | Manifest and every log-segment header; specified by [STORAGE.md](STORAGE.md) |
 | Traqula | `1` | Execution metadata, required HTTP request field, HTTP response, and WASM response |
 | Saved constraint | `1` | `CONSTRAINT_VERSION` in Rust, `constraint` in the definition schema |
@@ -29,6 +29,13 @@ documented break; where practical, published syntax and APIs receive one minor
 release of warnings and mechanical rewrite guidance. Security, corruption, and
 never-published behavior may be corrected immediately with release notes.
 
+HTTP v1 negotiates response compression through `Accept-Encoding`. Responses
+vary on that header and use `Content-Encoding` for `zstd` or `gzip`. Decoding
+preserves the JSON and SSE 1 formats. An unacceptable encoding returns HTTP
+`406` and a malformed quality weight returns HTTP `400`. These negotiation
+failures have empty bodies and execute no Traqula commands. See
+[HTTP response compression](../guides/OPERATIONS.md#http-response-compression).
+
 Python interface 1 embeds the same Rust database and Traqula 1 engine used by
 the native surfaces. One execution returns an ordered collection of result
 sets; each projected cell retains its stable kind and exact text. The binding
@@ -36,10 +43,28 @@ does not silently coerce literal tokens into Python numeric or temporal values.
 Python convenience encoders produce explicit Traqula parameter tokens, and raw
 tokens remain available when their exact spelling is identity-bearing.
 
-Crate API `0.3` adds `Thing` and `Posit` variants to `ExecutionParameter`.
+The optional `family` field refines the existing `literal` result kind.
+HTTP, SSE and WASM omit it for other kinds. Clients reading older responses
+can fall back to `kind`. Rust and Python expose `None` for cells without a
+family. Rust code constructing `ResultCell` with a struct literal must supply
+the new field or use `ResultCell::new` or `ResultCell::literal`. Destructuring
+patterns can use `..` to ignore the field. [Result examples](TRAQULA.md#results-and-errors)
+
+Crate API `0.4` adds the `family` field above and three fields on
+`ServerConfig` for HTTP compression. To keep the default behavior when
+constructing a config, use `..ServerConfig::default()` or specify
+`compression: true`, `compression_min_bytes: 1024` and `compression_sse: false`.
+
+Crate API `0.3` added `Thing` and `Posit` variants to `ExecutionParameter`.
 Rust callers with exhaustive matches must handle both. Each carries a store
 UUID and decimal identity in its `text` field. A caller can pass the resulting
 reference back to the same store in another script.
+
+The Rust [typed batch API](../guides/RUST.md#insert-typed-batches) adds
+`Database::insert_posits` and `insert_posits_with_options`. One call uses
+the same canonical identities and atomic publication as one `add posit`
+command, including its assertions. Store 1.0, Traqula 1 and the wire formats
+are unchanged.
 
 Store `1.0` bootstraps five fixed Role mappings: `posit` (`1`), `ascertains`
 (`2`), `thing` (`3`), `class` (`4`), and `subclass` (`5`). The first two support

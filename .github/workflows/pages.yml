@@ -10,6 +10,7 @@ on:
       - "Cargo.lock"
       - "positorium.html"
       - "positorium.css"
+      - "positorium-results.js"
       - "positorium-terrain.js"
       - "positorium-terrain.css"
       - "traqula/terrain.traqula"
@@ -51,7 +52,7 @@ jobs:
           mkdir site
           mkdir -p site/traqula
           cp positorium.html site/index.html
-          cp positorium.css positorium-terrain.css positorium-terrain.js og.png site/
+          cp positorium.css positorium-results.js positorium-terrain.css positorium-terrain.js og.png site/
           cp traqula/terrain.traqula traqula/welcome.traqula traqula/blackthorn.traqula site/traqula/
           cp -R pkg site/pkg
       - uses: actions/configure-pages@v6

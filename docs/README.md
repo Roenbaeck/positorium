@@ -41,6 +41,7 @@ contracts that define compatibility and the design record used by maintainers.
 
 ## Releases
 
+- [0.4.0-beta.11 notes](releases/v0.4.0-beta.11.md)
 - [0.3.5-beta.10 notes](releases/v0.3.5-beta.10.md)
 - [0.3.4-beta.9 notes](releases/v0.3.4-beta.9.md)
 - [0.3.3-beta.8 notes](releases/v0.3.3-beta.8.md)

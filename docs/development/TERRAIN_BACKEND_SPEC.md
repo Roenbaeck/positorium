@@ -434,8 +434,9 @@ Do not execute Traqula and do not materialize `ResultCell` rows.
 1. Resolve cutoff, deadline, cancellation, and limits once.
 2. Acquire `Database::execution_owner` using the same bounded one-millisecond
    cooperative wait loop as `Engine`.
-3. Under the owner, lock structural sources in a documented fixed order.
-4. Capture database totals and clone an immutable vector of:
+3. Under the owner, read the Thing generator, Role keeper, posit content
+   index and published read view in that order.
+4. Capture database totals and build an immutable vector of structural records.
 
    ```rust
    struct CapturedPosit {
@@ -445,8 +446,10 @@ Do not execute Traqula and do not materialize `ResultCell` rows.
    }
    ```
 
-   The reverse appearance-set and time maps must have identical posit keys;
-   mismatch is `DatabaseError::Invariant`.
+   The content index and the read view must have equal counts. Every posit
+   in the content index must resolve by ID to the same immutable object in
+   the read view. A mismatch returns `DatabaseError::Invariant`. The time
+   and appearance set come from that object.
 5. Release fine-grained locks and `execution_owner` after the immutable capture.
    All aggregation runs against that capture.
 
@@ -455,9 +458,9 @@ not expose keepers or maps through the public API.
 
 ### Aggregation phase
 
-1. Group captured posits by canonical `Arc<AppearanceSet>`.
-2. History retains all captured records.
-3. Current builds the partial-order maximal eligible frontier for each group.
+1. Group the captured times once by canonical `Arc<AppearanceSet>`.
+2. History counts every recorded time in each group, including ties.
+3. Current counts the partial-order maximal eligible records per group.
 4. Build frame statistics and singleton Role-to-Thing `RoaringTreemap`s.
 5. Select the shared projected Role universe from both frame supports.
 6. Assign each frame Thing an at-most-eight-bit exact profile.

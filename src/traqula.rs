@@ -836,6 +836,36 @@ fn validate_parameter_name(name: &str) -> Result<(), DatabaseError> {
     Ok(())
 }
 
+fn parameter_literal_family(
+    text: &str,
+    resolved_now: &Time,
+) -> Result<LiteralFamily, DatabaseError> {
+    if text.trim() != text {
+        return Err(DatabaseError::Parameter(
+            "literal parameter text may not contain surrounding whitespace".into(),
+        ));
+    }
+    let family = if text.starts_with('"') {
+        LiteralFamily::String
+    } else if text.starts_with(['{', '[']) || matches!(text, "true" | "false" | "null") {
+        LiteralFamily::Json
+    } else if text.starts_with('\'') || text.starts_with('@') {
+        if parse_time_with_now(text, resolved_now).is_none() {
+            return Err(DatabaseError::Parameter(format!(
+                "invalid temporal literal parameter '{text}'"
+            )));
+        }
+        LiteralFamily::Time
+    } else if text.ends_with('%') {
+        LiteralFamily::Certainty
+    } else if text.contains(['.', 'e', 'E']) {
+        LiteralFamily::Decimal
+    } else {
+        LiteralFamily::Integer
+    };
+    Ok(family)
+}
+
 fn resolve_parameter(
     parameter: ExecutionParameter,
     resolved_now: &Time,
@@ -860,31 +890,7 @@ fn resolve_parameter(
             })
         }
         ExecutionParameter::Literal { text } => {
-            if text.trim() != text {
-                return Err(DatabaseError::Parameter(
-                    "literal parameter text may not contain surrounding whitespace".into(),
-                ));
-            }
-            let family = if text.starts_with('"') {
-                LiteralFamily::String
-            } else if text.starts_with(['{', '['])
-                || matches!(text.as_str(), "true" | "false" | "null")
-            {
-                LiteralFamily::Json
-            } else if text.starts_with('\'') || text.starts_with('@') {
-                if parse_time_with_now(&text, resolved_now).is_none() {
-                    return Err(DatabaseError::Parameter(format!(
-                        "invalid temporal literal parameter '{text}'"
-                    )));
-                }
-                LiteralFamily::Time
-            } else if text.ends_with('%') {
-                LiteralFamily::Certainty
-            } else if text.contains(['.', 'e', 'E']) {
-                LiteralFamily::Decimal
-            } else {
-                LiteralFamily::Integer
-            };
+            let family = parameter_literal_family(&text, resolved_now)?;
             let text = match text.as_str() {
                 "@NOW" => format!("'{resolved_now}'"),
                 _ => text,
@@ -1003,12 +1009,17 @@ struct TraqulaParser;
 
 mod append;
 mod budget;
+mod bulk;
 mod constraint;
+mod embedded;
 mod query;
 
 pub use budget::QueryLimits;
+pub use bulk::{
+    AssertionInput, BatchTime, InsertError, InsertOptions, InsertResult, MAX_INSERT_ROWS,
+    PositIdentities, PositInput, RoleRef, ThingRef,
+};
 pub use constraint::{CONSTRAINT_REPORT_VERSION, CONSTRAINT_VERSION};
-mod embedded;
 
 pub use query::plan::{
     PlanAccess, PlanBinding, PlanCutoff, PlanDomain, PlanNode, PlanOperator, PlanOrder,
@@ -1105,6 +1116,9 @@ pub enum ResultCellKind {
 pub struct ResultCell {
     pub kind: ResultCellKind,
     pub text: String,
+    /// The engine's literal type for a projected value. Structural cells have no family.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub family: Option<LiteralFamily>,
 }
 
 impl ResultCell {
@@ -1112,11 +1126,27 @@ impl ResultCell {
         Self {
             kind,
             text: text.into(),
+            family: None,
+        }
+    }
+
+    /// Preserve the original token and its family without parsing the text again.
+    pub fn literal(family: LiteralFamily, text: impl Into<String>) -> Self {
+        Self {
+            kind: ResultCellKind::Literal,
+            text: text.into(),
+            family: Some(family),
         }
     }
 
     pub fn as_str(&self) -> &str {
         &self.text
+    }
+}
+
+impl From<&LiteralValue> for ResultCell {
+    fn from(value: &LiteralValue) -> Self {
+        Self::literal(value.family(), value.token())
     }
 }
 
@@ -2085,7 +2115,7 @@ impl<'en> Engine<'en> {
             *return_columns = Some(columns.clone());
             let sink_stopped = matches!(sink.on_meta(&columns), SinkFlow::Stop)
                 || matches!(
-                    sink.push(vec![ResultCell::new(ResultCellKind::Literal, json)]),
+                    sink.push(vec![ResultCell::literal(LiteralFamily::Json, json)]),
                     SinkFlow::Stop
                 );
             return Ok(query::SearchOutcome {
@@ -2150,6 +2180,9 @@ impl<'en> Engine<'en> {
         exec_error: &mut Option<crate::error::DatabaseError>,
         execution: &ExecutionContext,
     ) {
+        let view = self.database.read_view();
+        let posit_time = |id: &Thing| view.posit_ref(*id).map(|p| p.time());
+        let posit_set = |id: &Thing| view.posit_ref(*id).map(|p| p.set_ref());
         let resolved_now = &execution.metadata.resolved_now;
         fn interrupted(
             execution: &ExecutionContext,
@@ -2563,7 +2596,6 @@ impl<'en> Engine<'en> {
                                         };
                                         role_things.push(role.role());
                                     }
-                                    let view = self.database.read_view();
                                     let mut order: Vec<usize> = (0..role_things.len()).collect();
                                     order.sort_unstable_by_key(|i| {
                                         view.role_posting(role_things[*i])
@@ -2598,13 +2630,11 @@ impl<'en> Engine<'en> {
                                         let mut cands = cands_initial;
                                         if let Some(ref t) = _time {
                                             let mut filtered = RoaringTreemap::new();
-                                            let tk = self.database.posit_time_lookup();
-                                            let guard = query_lock!(tk);
                                             for id in cands.iter() {
                                                 if interrupted(execution, exec_error) {
                                                     return;
                                                 }
-                                                if let Some(pt) = guard.get(&id)
+                                                if let Some(pt) = posit_time(&id)
                                                     && pt == t
                                                 {
                                                     filtered.insert(id);
@@ -2620,12 +2650,6 @@ impl<'en> Engine<'en> {
                                         if let Some(ref as_of) = _as_of_time
                                             && !cands.is_empty()
                                         {
-                                            let time_lk = self.database.posit_time_lookup();
-                                            let time_guard = query_lock!(time_lk);
-                                            let aset_lk = self
-                                                .database
-                                                .posit_thing_to_appearance_set_lookup();
-                                            let aset_guard = query_lock!(aset_lk);
                                             // Keep every maximal applicable posit per appearance set.
                                             use std::collections::HashMap as StdHashMap;
                                             let mut best: StdHashMap<usize, Vec<(Time, Thing)>> =
@@ -2634,9 +2658,9 @@ impl<'en> Engine<'en> {
                                                 if interrupted(execution, exec_error) {
                                                     return;
                                                 }
-                                                if let Some(pt) = time_guard.get(&pid)
+                                                if let Some(pt) = posit_time(&pid)
                                                     && pt.definitely_at_or_before(as_of)
-                                                    && let Some(aset) = aset_guard.get(&pid)
+                                                    && let Some(aset) = posit_set(&pid)
                                                 {
                                                     let key = Arc::as_ptr(aset) as usize;
                                                     let maxima = best.entry(key).or_default();
@@ -2666,14 +2690,11 @@ impl<'en> Engine<'en> {
                                         // Optional value filter for any role when a literal/constant value is provided
                                         if let Some(expected) = _value_as_literal.as_ref() {
                                             let mut filtered = RoaringTreemap::new();
-                                            let pk = self.database.posit_keeper();
-                                            let mut pk_guard = query_lock!(pk);
                                             for id in cands.iter() {
                                                 if interrupted(execution, exec_error) {
                                                     return;
                                                 }
-                                                if let Some(p) = pk_guard.posit::<LiteralValue>(id)
-                                                {
+                                                if let Some(p) = view.posit_ref(id) {
                                                     match p.value().nominally_equals(expected) {
                                                         Ok(true) => {
                                                             filtered.insert(id);
@@ -2727,16 +2748,12 @@ impl<'en> Engine<'en> {
                                         }
                                         // Apply local identity variable constraints to filter candidates (e.g., (w, name) restricts to bound wife)
                                         if !local_variables.is_empty() && !cands.is_empty() {
-                                            let lk = self
-                                                .database
-                                                .posit_thing_to_appearance_set_lookup();
-                                            let aset_guard = query_lock!(lk);
                                             let mut filtered = RoaringTreemap::new();
                                             'cand: for id in cands.iter() {
                                                 if interrupted(execution, exec_error) {
                                                     return;
                                                 }
-                                                let appset = match aset_guard.get(&id) {
+                                                let appset = match posit_set(&id) {
                                                     Some(aset) => aset,
                                                     None => continue,
                                                 };
@@ -2859,10 +2876,6 @@ impl<'en> Engine<'en> {
                                         // ---------------- Binding enumeration (multiplicity preservation) ----------------
                                         if !cands.is_empty() {
                                             // Collect identity variable assignments for each candidate posit
-                                            let aset_lookup = self
-                                                .database
-                                                .posit_thing_to_appearance_set_lookup();
-                                            let aset_guard = query_lock!(aset_lookup);
                                             let mut candidate_info: Vec<(
                                                 Thing,
                                                 HashMap<String, Thing>,
@@ -2871,7 +2884,7 @@ impl<'en> Engine<'en> {
                                                 if interrupted(execution, exec_error) {
                                                     return;
                                                 }
-                                                if let Some(appset) = aset_guard.get(&pid) {
+                                                if let Some(appset) = posit_set(&pid) {
                                                     // First collect per-variable identity maps; union variables may yield multiple maps (one per union member)
                                                     let mut pending_maps: Vec<
                                                         HashMap<String, Thing>,
@@ -2973,10 +2986,6 @@ impl<'en> Engine<'en> {
                                                 info!(target:"positorium::stream", event="enumeration_seed", seeded_bindings=bindings.len());
                                             } else {
                                                 let mut new_bindings: Vec<Binding> = Vec::new();
-                                                // Guards and caches for per-binding snapshot reduction when using variable as-of
-                                                // Acquire time lookup guard; re-use existing aset_guard from candidate enumeration to avoid re-lock deadlock
-                                                let time_lk = self.database.posit_time_lookup();
-                                                let time_guard = query_lock!(time_lk);
                                                 for existing in bindings.iter() {
                                                     if interrupted(execution, exec_error) {
                                                         return;
@@ -2987,7 +2996,7 @@ impl<'en> Engine<'en> {
                                                             if let Some((pid_t, VarKind::Time)) =
                                                                 existing.value_slots.get(asv)
                                                             {
-                                                                time_guard.get(pid_t).cloned()
+                                                                posit_time(pid_t).cloned()
                                                             } else {
                                                                 None
                                                             }
@@ -3011,10 +3020,8 @@ impl<'en> Engine<'en> {
                                                             if interrupted(execution, exec_error) {
                                                                 return;
                                                             }
-                                                            if let Some(aset_c) =
-                                                                aset_guard.get(&cid)
-                                                                && let Some(ct) =
-                                                                    time_guard.get(&cid)
+                                                            if let Some(aset_c) = posit_set(&cid)
+                                                                && let Some(ct) = posit_time(&cid)
                                                                 && ct.definitely_at_or_before(
                                                                     as_of_time,
                                                                 )
@@ -3064,7 +3071,7 @@ impl<'en> Engine<'en> {
                                                         if let (Some(_), Some(cache)) =
                                                             (&binding_as_of_time, &best_cache)
                                                             && let Some(aset_of_pid) =
-                                                                aset_guard.get(pid)
+                                                                posit_set(pid)
                                                         {
                                                             let key =
                                                                 Arc::as_ptr(aset_of_pid) as usize;
@@ -3301,15 +3308,13 @@ impl<'en> Engine<'en> {
                             return;
                         }
                         if !where_time.is_empty() {
-                            let tk = self.database.posit_time_lookup();
-                            let guard_time = query_lock!(tk);
                             bindings.retain(|b| {
                                 if interrupted(execution, exec_error) {
                                     return false;
                                 }
                                 for (v, op, tcmp) in &where_time {
                                     if let Some((pid, VarKind::Time)) = b.value_slots.get(v) {
-                                        if let Some(pt) = guard_time.get(pid) {
+                                        if let Some(pt) = posit_time(pid) {
                                             let ok = match op.as_str() {
                                                 "<" => pt.definitely_before(tcmp),
                                                 "<=" => pt.definitely_at_or_before(tcmp),
@@ -3333,8 +3338,6 @@ impl<'en> Engine<'en> {
                             });
                         }
                         if !where_time_var.is_empty() {
-                            let tk = self.database.posit_time_lookup();
-                            let guard_time = query_lock!(tk);
                             bindings.retain(|b| {
                                 if interrupted(execution, exec_error) {
                                     return false;
@@ -3346,7 +3349,7 @@ impl<'en> Engine<'en> {
                                     ) = (b.value_slots.get(v1), b.value_slots.get(v2))
                                     {
                                         if let (Some(pt1), Some(pt2)) =
-                                            (guard_time.get(pid1), guard_time.get(pid2))
+                                            (posit_time(pid1), posit_time(pid2))
                                         {
                                             let ok = match op.as_str() {
                                                 "<" => pt1.definitely_before(pt2),
@@ -3372,8 +3375,6 @@ impl<'en> Engine<'en> {
                             return;
                         }
                         if !where_value_var.is_empty() {
-                            let posit_keeper = self.database.posit_keeper();
-                            let mut pk_guard = query_lock!(posit_keeper);
                             bindings.retain(|b| {
                                 if interrupted(execution, exec_error) {
                                     return false;
@@ -3383,14 +3384,12 @@ impl<'en> Engine<'en> {
                                     let (rpid, rkind) = if let Some(t) = b.value_slots.get(r) { *t } else { if exec_error.is_none() { *exec_error = Some(DatabaseError::Execution(format!("Unknown variable in predicate: {}", r))); } return false; };
                                     if lkind == VarKind::Time || rkind == VarKind::Time { continue; } // handled by where_time_var stage
                                     if lkind != VarKind::Value || rkind != VarKind::Value { if exec_error.is_none() { *exec_error = Some(DatabaseError::Execution(format!("Non-value variable used in value predicate: {} or {}", l, r))); } return false; }
-                                    let Some(lhs) = pk_guard
-                                        .posit::<LiteralValue>(lpid)
+                                    let Some(lhs) = view.posit_ref(lpid)
                                         .map(|posit| posit.value().clone())
                                     else {
                                         return false;
                                     };
-                                    let Some(rhs) = pk_guard
-                                        .posit::<LiteralValue>(rpid)
+                                    let Some(rhs) = view.posit_ref(rpid)
                                         .map(|posit| posit.value().clone())
                                     else {
                                         return false;
@@ -3431,8 +3430,6 @@ impl<'en> Engine<'en> {
                             }
                         }
                         if !where_value.is_empty() {
-                            let posit_keeper = self.database.posit_keeper();
-                            let mut pk_guard = query_lock!(posit_keeper);
                             bindings.retain(|b| {
                                 if interrupted(execution, exec_error) {
                                     return false;
@@ -3441,8 +3438,7 @@ impl<'en> Engine<'en> {
                                     // locate lhs posit/value
                                     let (pid, vkind) = if let Some(tup) = b.value_slots.get(lhs) { *tup } else { if exec_error.is_none() { *exec_error = Some(DatabaseError::Execution(format!("Unknown variable in predicate: {}", lhs))); } return false; };
                                     if vkind != VarKind::Value { if exec_error.is_none() { *exec_error = Some(DatabaseError::Execution(format!("Non-value variable used in value predicate: {}", lhs))); } return false; }
-                                    let Some(stored) = pk_guard
-                                        .posit::<LiteralValue>(pid)
+                                    let Some(stored) = view.posit_ref(pid)
                                         .map(|posit| posit.value().clone())
                                     else {
                                         return false;
@@ -3492,10 +3488,6 @@ impl<'en> Engine<'en> {
                                 return;
                             }
                         }
-                        let posit_keeper = self.database.posit_keeper();
-                        let time_lookup = self.database.posit_time_lookup();
-                        let mut pk_guard = query_lock!(posit_keeper);
-                        let time_guard = query_lock!(time_lookup);
 
                         // Cells carry their own stable kind tag during projection.
                         if !enumeration_started {
@@ -3531,19 +3523,15 @@ impl<'en> Engine<'en> {
                                     Some(VarKind::Value) | Some(VarKind::Time) => {
                                         if let Some((pid, kind)) = b.value_slots.get(rv) {
                                             let captured = if *kind == VarKind::Time {
-                                                time_guard.get(pid).map(|pt| {
+                                                posit_time(pid).map(|pt| {
                                                     ResultCell::new(
                                                         ResultCellKind::Time,
                                                         pt.to_string(),
                                                     )
                                                 })
                                             } else {
-                                                pk_guard.posit::<LiteralValue>(*pid).map(|p| {
-                                                    ResultCell::new(
-                                                        ResultCellKind::Literal,
-                                                        p.value().token(),
-                                                    )
-                                                })
+                                                view.posit_ref(*pid)
+                                                    .map(|p| ResultCell::from(p.value()))
                                             };
                                             if let Some(cell) = captured {
                                                 row.push(cell);

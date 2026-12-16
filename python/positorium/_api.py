@@ -150,6 +150,7 @@ class Cell:
 
     kind: str
     text: str
+    family: Optional[str] = None
 
     def __str__(self) -> str:
         return self.text
@@ -328,7 +329,14 @@ def _execution_result(payload: Mapping[str, Any]) -> ExecutionResult:
         rows = [
             Row(
                 columns,
-                [Cell(kind=cell["kind"], text=cell["text"]) for cell in row],
+                [
+                    Cell(
+                        kind=cell["kind"],
+                        text=cell["text"],
+                        family=cell.get("family"),
+                    )
+                    for cell in row
+                ],
             )
             for row in result_payload["rows"]
         ]

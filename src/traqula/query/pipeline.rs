@@ -171,7 +171,7 @@ fn visit_pattern(
         #[cfg(test)]
         SCANNED.with(|count| count.set(count.get() + 1));
         execution.trace_read(identity)?;
-        let posit = view.posit(identity).ok_or_else(|| {
+        let posit = view.posit_ref(identity).ok_or_else(|| {
             DatabaseError::Invariant(format!(
                 "posit index contains identity {identity} without a literal posit"
             ))
@@ -184,11 +184,11 @@ fn visit_pattern(
         })?;
         let flow = visit_appearance_set(
             &pattern.appearances,
-            &posit.appearance_set(),
+            posit.set_ref(),
             input,
             execution,
             &mut |binding| {
-                if let Some(binding) = match_fields(pattern, &posit, binding)? {
+                if let Some(binding) = match_fields(pattern, posit, binding)? {
                     visitor(binding)
                 } else {
                     Ok(SinkFlow::Continue)

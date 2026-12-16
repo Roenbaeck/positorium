@@ -12,13 +12,15 @@ use crate::traqula::{
 use axum::extract::{DefaultBodyLimit, State, rejection::JsonRejection};
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::{Json, Router, routing::post};
-use futures_util::StreamExt;
+use axum::{Extension, Json, Router, middleware, routing::post};
+use compression::{Negotiated, SseEvent};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tracing::{info, warn};
+
+mod compression;
 
 pub const HTTP_API_VERSION: &str = "v1";
 pub const SSE_SCHEMA_VERSION: u16 = 1;
@@ -33,6 +35,12 @@ pub const DEFAULT_MAX_QUERY_MEMORY_BYTES: u64 = 256 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
+    /// Negotiate gzip and Zstandard for HTTP responses.
+    pub compression: bool,
+    /// Minimum serialized JSON size when an uncompressed response is acceptable.
+    pub compression_min_bytes: usize,
+    /// Enable streaming compression as well when compression is enabled.
+    pub compression_sse: bool,
     pub request_body_bytes: usize,
     pub default_timeout: Duration,
     pub max_commands: usize,
@@ -45,6 +53,9 @@ pub struct ServerConfig {
 impl Default for ServerConfig {
     fn default() -> Self {
         Self {
+            compression: true,
+            compression_min_bytes: 1024,
+            compression_sse: false,
             request_body_bytes: DEFAULT_REQUEST_BODY_BYTES,
             default_timeout: DEFAULT_TIMEOUT,
             max_commands: DEFAULT_MAX_COMMANDS,
@@ -236,11 +247,16 @@ pub fn router_with_config(
         cors = cors.allow_origin(AllowOrigin::list(config.allowed_origins.clone()));
     }
     let body_limit = config.request_body_bytes;
+    let compression = (config.compression, config.compression_min_bytes);
     Ok(Router::new()
         .route("/v1/query", post(query))
         .route("/v1/terrain", post(terrain))
         .with_state(ServerState { interface, config })
         .layer(DefaultBodyLimit::max(body_limit))
+        .layer(middleware::from_fn_with_state(
+            compression,
+            compression::negotiate,
+        ))
         .layer(cors))
 }
 
@@ -335,6 +351,7 @@ impl Drop for CancelOnDrop {
 
 async fn query(
     State(state): State<ServerState>,
+    Extension(negotiated): Extension<Negotiated>,
     payload: Result<Json<QueryRequest>, JsonRejection>,
 ) -> Response {
     let started = Instant::now();
@@ -404,12 +421,19 @@ async fn query(
     };
 
     if request.stream && search_count > 0 {
+        // A mutation-only script still returns JSON even when stream was requested.
+        // Check the actual response mode before starting the database worker.
+        let encoding = match negotiated.for_stream(state.config.compression_sse) {
+            Ok(encoding) => encoding,
+            Err(status) => return status.into_response(),
+        };
         return streaming_response(
             state.interface,
             request.script,
             search_count,
             options,
             cancellation,
+            encoding,
         );
     }
 
@@ -512,8 +536,16 @@ fn streaming_response(
     search_count: usize,
     options: ExecutionOptions,
     cancellation: CancellationToken,
+    encoding: Option<compression::Encoding>,
 ) -> Response {
-    let (tx, rx) = tokio::sync::mpsc::channel::<String>(128);
+    let (tx, rx) = tokio::sync::mpsc::channel::<SseEvent>(128);
+    let response = match compression::stream_response(rx, encoding, cancellation.clone()) {
+        Ok(response) => response,
+        Err(error) => {
+            warn!(%error, "could not initialize SSE compression");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
     tokio::task::spawn_blocking(move || {
         if search_count == 1 {
             let mut sink = StreamingSink {
@@ -529,7 +561,7 @@ fn streaming_response(
                         "row_count": row_count,
                         "limited": limited
                     });
-                    let _ = tx.blocking_send(format!("data: {event}\n\n"));
+                    let _ = tx.blocking_send(SseEvent::new(event));
                 }
                 Err(error) => send_stream_error(&tx, error),
             }
@@ -547,25 +579,17 @@ fn streaming_response(
                         "result_sets": search_count,
                         "total_rows": callbacks.total_rows
                     });
-                    let _ = tx.blocking_send(format!("data: {event}\n\n"));
+                    let _ = tx.blocking_send(SseEvent::new(event));
                 }
                 Err(error) => send_stream_error(&tx, error),
             }
         }
     });
-    let body = tokio_stream::wrappers::ReceiverStream::new(rx)
-        .map(|chunk| Ok::<_, std::io::Error>(axum::body::Bytes::from(chunk)));
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, "text/event-stream")
-        .header(header::CACHE_CONTROL, "no-cache")
-        .header(header::CONNECTION, "keep-alive")
-        .body(axum::body::Body::from_stream(body))
-        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+    response
 }
 
 struct StreamingSink {
-    tx: tokio::sync::mpsc::Sender<String>,
+    tx: tokio::sync::mpsc::Sender<SseEvent>,
     cancellation: CancellationToken,
     rows: usize,
 }
@@ -605,7 +629,7 @@ impl RowSink for StreamingSink {
 
 impl StreamingSink {
     fn send(&self, event: serde_json::Value) -> SinkFlow {
-        if self.tx.blocking_send(format!("data: {event}\n\n")).is_ok() {
+        if self.tx.blocking_send(SseEvent::new(event)).is_ok() {
             SinkFlow::Continue
         } else {
             self.cancellation.cancel();
@@ -615,7 +639,7 @@ impl StreamingSink {
 }
 
 struct StreamingCallbacks {
-    tx: tokio::sync::mpsc::Sender<String>,
+    tx: tokio::sync::mpsc::Sender<SseEvent>,
     cancellation: CancellationToken,
     total_rows: usize,
 }
@@ -670,7 +694,7 @@ impl MultiStreamCallbacks for StreamingCallbacks {
 
 impl StreamingCallbacks {
     fn send(&self, event: serde_json::Value) -> bool {
-        if self.tx.blocking_send(format!("data: {event}\n\n")).is_ok() {
+        if self.tx.blocking_send(SseEvent::new(event)).is_ok() {
             true
         } else {
             self.cancellation.cancel();
@@ -679,20 +703,20 @@ impl StreamingCallbacks {
     }
 }
 
-fn send_stream_error(tx: &tokio::sync::mpsc::Sender<String>, error: DatabaseError) {
+fn send_stream_error(tx: &tokio::sync::mpsc::Sender<SseEvent>, error: DatabaseError) {
     warn!(%error, "streaming query failed");
     let event = serde_json::json!({
         "version": SSE_SCHEMA_VERSION,
         "event": "error",
         "error": error.to_string()
     });
-    let _ = tx.blocking_send(format!("data: {event}\n\n"));
+    let _ = tx.blocking_send(SseEvent::new(event));
     let end = serde_json::json!({
         "version": SSE_SCHEMA_VERSION,
         "event": "end",
         "status": "error"
     });
-    let _ = tx.blocking_send(format!("data: {end}\n\n"));
+    let _ = tx.blocking_send(SseEvent::new(end));
 }
 
 fn database_error_response(error: DatabaseError, started: Instant) -> Response {
@@ -877,6 +901,7 @@ mod tests {
         };
         let saved = query(
             State(state.clone()),
+            Extension(Negotiated::IDENTITY),
             Ok(Json(request(
                 r#"add constraint "orders" at @BOT { search ?p=[{(*,quantity)},*,*] return ?p; };"#,
                 false,
@@ -887,6 +912,7 @@ mod tests {
         assert_eq!(saved.status(), StatusCode::OK);
         let body = json_body(saved).await;
         let row = &body["rows"][0];
+        assert_eq!(row[2]["family"], "string");
         let store: String = serde_json::from_str(row[2]["text"].as_str().unwrap()).unwrap();
         let pin = format!("{}/{}", store, row[1]["text"].as_str().unwrap());
         for stream in [false, true] {
@@ -897,6 +923,7 @@ mod tests {
             .into();
             let response = query(
                 State(state.clone()),
+                Extension(Negotiated::IDENTITY),
                 Ok(Json(request("check constraint $pin;", stream, parameters))),
             )
             .await;
@@ -920,7 +947,7 @@ mod tests {
             config: ServerConfig::default(),
         };
         for stream in [false, true] {
-            let response = query(State(state.clone()), Ok(Json(QueryRequest {
+            let response = query(State(state.clone()), Extension(Negotiated::IDENTITY), Ok(Json(QueryRequest {
                 traqula_version: TRAQULA_VERSION,
                 script: "explain search [{(?e, name)}, *, *] return ?e or add posit [{(+e, name)}, \"Ada\", '2024'];".into(),
                 stream, timeout_ms: None, parameters: std::collections::HashMap::new(), query_limits: crate::QueryLimits::default(),
@@ -937,6 +964,7 @@ mod tests {
             } else {
                 let body = json_body(response).await;
                 assert_eq!(body["columns"], serde_json::json!(["plan"]));
+                assert_eq!(body["rows"][0][0]["family"], "json");
                 let plan: serde_json::Value =
                     serde_json::from_str(body["rows"][0][0]["text"].as_str().unwrap()).unwrap();
                 assert_eq!(plan["version"], crate::QUERY_PLAN_VERSION);
@@ -968,6 +996,7 @@ mod tests {
             let script = format!("search [{{(*, value)}}, ?v, *] return ?v{order} limit 1;");
             let response = query(
                 State(state.clone()),
+                Extension(Negotiated::IDENTITY),
                 Ok(Json(QueryRequest {
                     traqula_version: TRAQULA_VERSION,
                     script: script.clone(),
@@ -981,9 +1010,11 @@ mod tests {
             assert_eq!(response.status(), StatusCode::OK);
             let result = json_body(response).await;
             assert_eq!(result["row_count"], 1);
+            assert_eq!(result["rows"][0][0]["family"], "integer");
             assert_eq!(result["limited"], true);
             let response = query(
                 State(state.clone()),
+                Extension(Negotiated::IDENTITY),
                 Ok(Json(QueryRequest {
                     traqula_version: TRAQULA_VERSION,
                     script,
@@ -1039,6 +1070,7 @@ mod tests {
                 ] {
                     let response = query(
                         State(state.clone()),
+                        Extension(Negotiated::IDENTITY),
                         Ok(Json(QueryRequest {
                             traqula_version: TRAQULA_VERSION,
                             script: "search [{(?x, value)}, *, *] return ?x \
@@ -1092,6 +1124,7 @@ mod tests {
         };
         let response = query(
             State(state),
+            Extension(Negotiated::IDENTITY),
             Ok(Json(QueryRequest {
                 traqula_version: TRAQULA_VERSION,
                 script: "not traqula".into(),
@@ -1114,6 +1147,7 @@ mod tests {
         };
         let response = query(
             State(state),
+            Extension(Negotiated::IDENTITY),
             Ok(Json(QueryRequest {
                 traqula_version: TRAQULA_VERSION + 1,
                 script: "add role never_created;".into(),
@@ -1139,6 +1173,7 @@ mod tests {
 
         let first = query(
             State(state.clone()),
+            Extension(Negotiated::IDENTITY),
             Ok(Json(QueryRequest {
                 traqula_version: TRAQULA_VERSION,
                 script: r#"add role name; add posit [{(+alice, name)}, "Alice", '2024-01-01'];"#
@@ -1154,6 +1189,7 @@ mod tests {
 
         let invalid_recall = query(
             State(state.clone()),
+            Extension(Negotiated::IDENTITY),
             Ok(Json(QueryRequest {
                 traqula_version: TRAQULA_VERSION,
                 script: r#"add posit [{(alice, name)}, "Alice Updated", '2025-01-01'];"#.into(),
@@ -1176,6 +1212,7 @@ mod tests {
 
         let healthy_follow_up = query(
             State(state),
+            Extension(Negotiated::IDENTITY),
             Ok(Json(QueryRequest {
                 traqula_version: TRAQULA_VERSION,
                 script: "search [{(?person, name)}, ?value, *] return ?value;".into(),
@@ -1219,6 +1256,7 @@ mod tests {
 
             let buffered = query(
                 State(state.clone()),
+                Extension(Negotiated::IDENTITY),
                 Ok(Json(QueryRequest {
                     traqula_version: TRAQULA_VERSION,
                     script: INVALID_SCRIPT.into(),
@@ -1242,6 +1280,7 @@ mod tests {
 
             let streamed = query(
                 State(state),
+                Extension(Negotiated::IDENTITY),
                 Ok(Json(QueryRequest {
                     traqula_version: TRAQULA_VERSION,
                     script: INVALID_SCRIPT.into(),
@@ -1295,6 +1334,7 @@ mod tests {
 
         let buffered = query(
             State(state.clone()),
+            Extension(Negotiated::IDENTITY),
             Ok(Json(QueryRequest {
                 traqula_version: TRAQULA_VERSION,
                 script: script.into(),
@@ -1311,6 +1351,7 @@ mod tests {
 
         let streamed = query(
             State(state),
+            Extension(Negotiated::IDENTITY),
             Ok(Json(QueryRequest {
                 traqula_version: TRAQULA_VERSION,
                 script: script.into(),

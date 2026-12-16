@@ -224,7 +224,6 @@ pub struct TerrainAllocation {
     pub participations: u64,
 }
 
-#[derive(Clone)]
 struct CapturedPosit {
     posit: Thing,
     appearance_set: Arc<AppearanceSet>,
@@ -456,8 +455,8 @@ impl Database {
         execution: &mut TerrainExecution,
     ) -> Result<CapturedDatabase, DatabaseError> {
         // Lock order is fixed for Terrain capture: Thing generator, Role keeper,
-        // Appearance keeper, AppearanceSet keeper, Posit keeper, reverse set map,
-        // then reverse time map. The execution owner excludes structural mutation.
+        // Posit keeper, then the read view.
+        // The execution owner excludes structural mutation.
         let referenced_things = usize_count(
             self.thing_generator
                 .lock()
@@ -473,29 +472,11 @@ impl Database {
             .snapshot();
         let role_count = usize_count(roles.len(), "Roles")?;
         execution.check()?;
-        let appearances = usize_count(
-            self.appearance_keeper
-                .lock()
-                .map_err(|error| DatabaseError::Lock(error.to_string()))?
-                .len(),
-            "Appearances",
-        )?;
-        execution.check()?;
-        let appearance_sets = usize_count(
-            self.appearance_set_keeper
-                .lock()
-                .map_err(|error| DatabaseError::Lock(error.to_string()))?
-                .len(),
-            "AppearanceSets",
-        )?;
-        execution.check()?;
-        let posit_count = usize_count(
-            self.posit_keeper
-                .lock()
-                .map_err(|error| DatabaseError::Lock(error.to_string()))?
-                .len(),
-            "Posits",
-        )?;
+        let keeper = self
+            .posits_by_content
+            .lock()
+            .map_err(|error| DatabaseError::Lock(error.to_string()))?;
+        let posit_count = usize_count(keeper.len(), "Posits")?;
         if posit_count > execution.limits.posits_scanned {
             return Err(resource_limit(
                 "posits scanned",
@@ -504,37 +485,29 @@ impl Database {
         }
         execution.check()?;
 
-        let appearance_sets_by_posit = self
-            .posit_thing_to_appearance_set_lookup
-            .lock()
-            .map_err(|error| DatabaseError::Lock(error.to_string()))?;
-        let times_by_posit = self
-            .posit_time_lookup
-            .lock()
-            .map_err(|error| DatabaseError::Lock(error.to_string()))?;
-        if appearance_sets_by_posit.len() != times_by_posit.len()
-            || appearance_sets_by_posit.len() != usize::try_from(posit_count).unwrap_or(usize::MAX)
-            || appearance_sets_by_posit
-                .keys()
-                .any(|posit| !times_by_posit.contains_key(posit))
-        {
-            return Err(DatabaseError::Invariant(
-                "Terrain capture found mismatched posit reverse indexes".to_string(),
-            ));
+        let view = self.read_view();
+        let appearances = usize_count(view.appearance_count(), "Appearances")?;
+        let appearance_sets = usize_count(view.appearance_set_count(), "AppearanceSets")?;
+        let mismatch =
+            || DatabaseError::Invariant("Terrain capture found mismatched posit indexes".into());
+        if view.posit_count() != keeper.len() {
+            return Err(mismatch());
         }
-        let mut posits = Vec::with_capacity(appearance_sets_by_posit.len());
-        for (index, (posit, appearance_set)) in appearance_sets_by_posit.iter().enumerate() {
+        let mut posits = Vec::with_capacity(view.posit_count());
+        for (index, posit) in keeper.iter().enumerate() {
             execution.checkpoint(index)?;
-            let time = times_by_posit.get(posit).ok_or_else(|| {
-                DatabaseError::Invariant(format!("Terrain capture has no time for posit {posit}"))
-            })?;
+            let id = posit.posit();
+            if !view.posit_ref(id).is_some_and(|p| Arc::ptr_eq(p, posit)) {
+                return Err(mismatch());
+            }
             posits.push(CapturedPosit {
-                posit: *posit,
-                appearance_set: Arc::clone(appearance_set),
-                time: time.clone(),
+                posit: id,
+                appearance_set: posit.appearance_set(),
+                time: posit.time().clone(),
             });
         }
-        posits.sort_by_key(|posit| posit.posit);
+        drop(keeper);
+        posits.sort_unstable_by_key(|posit| posit.posit);
         execution.check()?;
 
         let role_names = roles
@@ -594,13 +567,15 @@ fn aggregate(
     max_relationship_signatures: usize,
     execution: &mut TerrainExecution,
 ) -> Result<TerrainReport, DatabaseError> {
-    let mut groups: BTreeMap<Arc<AppearanceSet>, Vec<CapturedPosit>> = BTreeMap::new();
-    for (index, posit) in captured.posits.iter().enumerate() {
+    // Both frames group the same records by appearance set. Group once,
+    // keeping only times, then pass each frame the corresponding counts.
+    let mut groups: BTreeMap<Arc<AppearanceSet>, Vec<Time>> = BTreeMap::new();
+    for (index, posit) in captured.posits.into_iter().enumerate() {
         execution.checkpoint(index)?;
         groups
-            .entry(Arc::clone(&posit.appearance_set))
+            .entry(posit.appearance_set)
             .or_default()
-            .push(posit.clone());
+            .push(posit.time);
     }
     check_count_limit(
         usize_count(groups.len(), "active appearance sets")?,
@@ -608,31 +583,33 @@ fn aggregate(
         "active appearance sets",
     )?;
 
-    let history_records = captured.posits.clone();
-    let mut current_records = Vec::new();
-    for records in groups.values() {
+    let mut history_counts = Vec::with_capacity(groups.len());
+    let mut current_counts = Vec::new();
+    for (set, times) in groups {
         execution.check()?;
+        history_counts.push((Arc::clone(&set), usize_count(times.len(), "frame posits")?));
         let mut eligible = Vec::new();
-        for record in records {
+        for time in times {
             execution.temporal_comparison()?;
-            if record.time.definitely_at_or_before(&cutoff) {
-                eligible.push(record);
+            if time.definitely_at_or_before(&cutoff) {
+                eligible.push(time);
             }
         }
         let maxima = retain_maximal(
             eligible,
-            |record| &record.time,
+            |time| time,
             |work| match work {
                 Work::Row => execution.check(),
                 Work::Comparison => execution.temporal_comparison(),
             },
         )?;
-        current_records.extend(maxima.into_iter().cloned());
+        if !maxima.is_empty() {
+            current_counts.push((set, usize_count(maxima.len(), "frame posits")?));
+        }
     }
-    current_records.sort_by_key(|record| record.posit);
 
-    let mut history = build_frame_work(&history_records, execution)?;
-    let mut current = build_frame_work(&current_records, execution)?;
+    let mut history = build_frame_work(&history_counts, execution)?;
+    let mut current = build_frame_work(&current_counts, execution)?;
     let projection = build_projection(
         &history,
         &current,
@@ -688,23 +665,10 @@ fn check_count_limit(count: u64, limit: u64, resource: &'static str) -> Result<(
 }
 
 fn build_frame_work(
-    records: &[CapturedPosit],
+    active_sets: &[(Arc<AppearanceSet>, u64)],
     execution: &TerrainExecution,
 ) -> Result<FrameWork, DatabaseError> {
-    let mut active_sets: BTreeMap<Arc<AppearanceSet>, u64> = BTreeMap::new();
-    for (index, record) in records.iter().enumerate() {
-        execution.checkpoint(index)?;
-        let count = active_sets
-            .entry(Arc::clone(&record.appearance_set))
-            .or_default();
-        *count = checked_add(*count, 1, "frame posits")?;
-    }
-    check_count_limit(
-        usize_count(active_sets.len(), "active appearance sets")?,
-        execution.limits.active_appearance_sets,
-        "active appearance sets",
-    )?;
-
+    let mut posits = 0;
     let mut endpoint_things = RoaringTreemap::new();
     let mut active_roles = RoaringTreemap::new();
     let mut attribute_things: BTreeMap<Thing, RoaringTreemap> = BTreeMap::new();
@@ -712,6 +676,7 @@ fn build_frame_work(
     let mut incidences = 0;
     for (index, (appearance_set, posit_count)) in active_sets.iter().enumerate() {
         execution.checkpoint(index)?;
+        posits = checked_add(posits, *posit_count, "frame posits")?;
         let appearances = appearance_set.appearances();
         let arity = usize_count(appearances.len(), "relationship arity")?;
         if appearances.len() >= 2 && arity > execution.limits.relationship_arity {
@@ -755,7 +720,7 @@ fn build_frame_work(
             endpoint_things: endpoint_things.len(),
             roles: active_roles.len(),
             appearance_sets: usize_count(active_sets.len(), "active appearance sets")?,
-            posits: usize_count(records.len(), "frame posits")?,
+            posits,
             incidences,
         },
         endpoint_things,
@@ -1301,18 +1266,24 @@ mod tests {
         Engine::new(&database)
             .execute("add role a; add posit [{(+x, a)}, 1, '2024-01-01'];")
             .unwrap();
-        let posit = *database
-            .posit_time_lookup
+        let view = database.read_view();
+        let id = view.posit_ids().next().unwrap();
+        let kept = view.posit(id).unwrap();
+        // Preserve the count and contents but corrupt the identity.
+        database
+            .posits_by_content
             .lock()
             .unwrap()
-            .keys()
-            .next()
-            .unwrap();
-        database.posit_time_lookup.lock().unwrap().remove(&posit);
+            .replace(Arc::new(crate::construct::Posit::new(
+                id + 1,
+                kept.appearance_set(),
+                kept.value().clone(),
+                kept.time().clone(),
+            )));
         assert!(matches!(
             database.terrain(),
             Err(DatabaseError::Invariant(message))
-                if message.contains("mismatched posit reverse indexes")
+                if message.contains("mismatched posit indexes")
         ));
     }
 

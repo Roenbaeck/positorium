@@ -96,6 +96,41 @@ fn work_caps_bound_streaming_joins_snapshots_sorts_and_fallible_queries() {
 }
 
 #[test]
+fn streaming_a_role_posting_has_constant_workspace_but_literal_validation_still_materializes() {
+    let db = Database::memory().unwrap();
+    let engine = Engine::new(&db);
+    engine.execute("add role metric;").unwrap();
+    let batch = (0..64)
+        .map(|i| format!("[{{(+x_{i}, metric)}}, 42, @BOT]"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let scan = "search [{(*, metric)}, ?v, *] return ?v limit 1;";
+    let checked = "search [{(?x, metric)}, 42, *] return ?x limit 1;";
+    let append = || engine.execute(&format!("add posit {batch};")).unwrap();
+    append();
+    let cap = minimum_memory(&engine, scan);
+    let validation = minimum_memory(&engine, checked);
+    for _ in 0..8 {
+        append();
+    }
+    let rows = engine
+        .execute_collect_with_options(scan, options(None, Some(cap)))
+        .unwrap();
+    assert_eq!(rows.row_count, 1);
+    assert_eq!(minimum_memory(&engine, scan), cap);
+    // Both scans borrow their posting. The literal comparison also retains
+    // all matching rows until it has checked every candidate for errors.
+    assert!(minimum_memory(&engine, checked) > validation);
+    assert_eq!(
+        engine
+            .execute_collect("search [{(?x, metric)}, 42, *] return ?x;")
+            .unwrap()
+            .row_count,
+        9 * 64
+    );
+}
+
+#[test]
 fn live_workspace_is_released_between_rows_and_searches() {
     let db = fixture(48);
     let engine = Engine::new(&db);

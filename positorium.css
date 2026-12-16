@@ -1062,12 +1062,11 @@ progress::-moz-progress-bar {
   box-shadow: 0 1px 0 #ddd6cc;
 }
 
-#resultsTable th span {
-  display: inline-block;
+#resultsTable .column-type {
+  display: block;
   margin-top: 0.2rem;
-  color: var(--faint);
-  font: 0.56rem var(--mono);
-  font-weight: 500;
+  color: #6c645b;
+  font: 500 0.62rem/1.35 var(--mono);
 }
 
 #resultsTable tbody tr:nth-child(even) {
@@ -1081,37 +1080,37 @@ progress::-moz-progress-bar {
 .badge {
   display: inline-flex;
   min-width: 26px;
-  margin-right: 0.35rem;
   padding: 0.16rem 0.3rem;
   border-radius: 4px;
   background: #e7edf0;
   color: #465963;
-  font: 700 0.51rem/1 var(--mono);
+  font: 600 0.58rem/1.2 var(--mono);
+  white-space: nowrap;
   justify-content: center;
   vertical-align: 1px;
 }
 
-.badge.Time {
+td[data-family="time"] .badge {
   background: #eee7f2;
   color: #70587d;
 }
 
-.badge.i64 {
+td[data-family="integer"] .badge {
   background: #e4eee5;
   color: #4f6f55;
 }
 
-.badge.Decimal {
+td[data-family="decimal"] .badge {
   background: #f3eadc;
   color: #80643a;
 }
 
-.badge.Certainty {
+td[data-family="certainty"] .badge {
   background: #f2e2e2;
   color: #8b4747;
 }
 
-.badge.JSON {
+td[data-family="json"] .badge {
   background: #deeceb;
   color: #426b68;
 }

@@ -384,11 +384,11 @@ impl Engine<'_> {
         let mut row = vec![
             ResultCell::new(ResultCellKind::Thing, policy.to_string()),
             ResultCell::new(ResultCellKind::Posit, revision.to_string()),
-            ResultCell::new(ResultCellKind::Literal, string_value(store)?.token()),
+            ResultCell::from(&string_value(store)?),
         ];
         if let Some(report) = report {
             names.push("report".into());
-            row.push(ResultCell::new(ResultCellKind::Literal, report));
+            row.push(ResultCell::literal(LiteralFamily::Json, report));
         }
         if let Some(id) = audit {
             names.push("audit".into());

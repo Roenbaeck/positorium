@@ -14,6 +14,38 @@ startup scripts, failed replay, unsupported formats, and bind failures stop
 startup. A non-loopback bind remains unauthenticated and is not safe Internet
 exposure.
 
+## HTTP response compression
+
+The native server can compress JSON from `/v1/query` and `/v1/terrain` and
+optionally compress server-sent events (SSE). Set these keys in
+`positorium.json` or use the corresponding Rust `ServerConfig` fields.
+
+| Configuration key | Rust field | Default | Effect |
+| --- | --- | --- | --- |
+| `http_compression` | `compression` | `true` | Enable response compression. Setting this to `false` also disables SSE compression. |
+| `http_compression_min_bytes` | `compression_min_bytes` | `1024` | Minimum serialized JSON size in bytes. Use `0` to include small responses. |
+| `http_compression_sse` | `compression_sse` | `false` | Enable compression for SSE regardless of the JSON size threshold. |
+
+Use `curl --compressed` to advertise supported encodings and decode the
+response. The server honors `Accept-Encoding` quality weights and prefers
+`zstd` over `gzip` on a tie. Both use level 1. Clients that omit the header
+or send it empty receive uncompressed data. If a client rules out uncompressed
+data with `identity;q=0`, the server will compress even a small JSON response
+when a compatible encoding is available.
+
+The server checks compatibility **before executing any command**. If no
+permitted encoding is available, it returns an empty HTTP `406`. For example,
+with the defaults, a streaming search that requires gzip will be rejected
+even if the script begins with a write. A script with no result sets always
+returns JSON, including when `stream` is `true`.
+
+Compressed SSE uses one continuous stream per response. The server flushes
+metadata, the first row of each result set, warnings, errors, result-set
+boundaries and completion immediately. It flushes subsequent rows after
+16 KiB of uncompressed data or 10 ms with pending data, whichever comes first.
+For interactive use, ensure any proxy in front of the server forwards chunks
+as they arrive. With curl, add `--no-buffer` to display events as they arrive.
+
 ## Backup and inspection
 
 Stop the writer before offline maintenance. Create a validated physical backup:

@@ -18,8 +18,8 @@
 <meta name="twitter:title" content="Positorium — A database for facts that disagree" />
 <meta name="twitter:description" content="Preserve every claim with its source, time, and certainty. Corrections never erase the evidence." />
 <meta name="twitter:image" content="https://roenbaeck.github.io/positorium/og.png?v=0.9.0" />
-<link rel="stylesheet" href="positorium.css?v=0.9.0" />
-<link rel="stylesheet" href="positorium-terrain.css?v=0.9.0" />
+<link rel="stylesheet" href="positorium.css?v=0.9.1" />
+<link rel="stylesheet" href="positorium-terrain.css?v=0.9.1" />
 </head>
 <body>
 <!-- Inline regex-based syntax highlighting (no external deps) -->
@@ -37,7 +37,7 @@
   </nav>
   <div class="workspace-meta" aria-label="Workspace details">
     <span class="workspace-status"><span class="status-dot" aria-hidden="true"></span>Local workspace</span>
-    <span id="studioVersion" class="version-chip" data-version="0.9.0">Studio v0.9.0</span>
+    <span id="studioVersion" class="version-chip" data-version="0.9.1">Studio v0.9.1</span>
     <span class="version-chip traqula-version">Traqula v1</span>
     <button id="settingsBtn" class="icon-button settings-button" type="button" aria-label="Studio settings" aria-controls="settingsPanel" aria-expanded="false" title="Studio settings"></button>
   </div>
@@ -243,6 +243,7 @@
   </nav>
   <span class="footer-help"><kbd>Ctrl / ⌘</kbd><kbd>Enter</kbd> Run <span aria-hidden="true">·</span> Drag divider to resize</span>
 </footer>
+<script src="positorium-results.js?v=0.9.1"></script>
 <script>
 const els = {
   endpoint: document.getElementById('endpoint'),
@@ -888,44 +889,17 @@ async function runWasm(script, started) {
   }
 }
 function escapeHtml(s) { return s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;','\'':'&#39;'}[c])); }
-function buildTable(columns, rows) {
-  els.tableHead.innerHTML = '';
-  els.tableBody.innerHTML = '';
+function buildTable(columns, rows = []) {
   const hasColumns = columns && columns.length > 0;
   els.emptyState.style.display = hasColumns ? 'none' : 'flex';
   document.getElementById('resultsTable').style.display = hasColumns ? 'table' : 'none';
-  if (!hasColumns) return;
-  // Collect unique data types for each column
-  const columnTypes = columns.map((_, colIndex) => {
-    const types = new Set();
-    if (rows) {
-      rows.forEach(row => {
-        if (row && row[colIndex] && row[colIndex].kind) {
-          types.add(row[colIndex].kind);
-        }
-      });
-    }
-    return Array.from(types).sort();
-  });
-  const tr = document.createElement('tr');
-  columns.forEach((c,i)=>{
-    const th = document.createElement('th');
-    th.innerHTML = escapeHtml(c) + '<br><span>'+ escapeHtml(columnTypes[i].join(', ') || '') +'</span>';
-    tr.appendChild(th);
-  });
-  els.tableHead.appendChild(tr);
-  rows.forEach((r,ri)=>{
-    const tr = document.createElement('tr');
-    r.forEach((cell,ci)=>{
-      const td = document.createElement('td');
-      const typ = cell && cell.kind ? cell.kind : '';
-      const display = cell && Object.prototype.hasOwnProperty.call(cell, 'text') ? cell.text : String(cell);
-      td.innerHTML = '<span class="badge '+escapeHtml(typ)+'">'+escapeHtml(typ||'')+'</span> '+ escapeHtml(display);
-      tr.appendChild(td);
-    });
-    els.tableBody.appendChild(tr);
-    if (els.autoScroll.checked) tr.scrollIntoView({block:'end'});
-  });
+  if (!hasColumns) {
+    els.tableHead.replaceChildren();
+    els.tableBody.replaceChildren();
+    return;
+  }
+  renderResultTable(els.tableHead, els.tableBody, columns, rows);
+  if (els.autoScroll.checked) els.tableBody.lastElementChild?.scrollIntoView({block:'end'});
 }
 
 function populateResultSetSelect(resultSets) {
@@ -957,12 +931,12 @@ function populateResultSetSelect(resultSets) {
 // Stub previously referenced (removed highlighting feature); keep call safe.
 function computeSearchOffsetsForOptions() { /* no-op: highlighting removed */ }
 // Unified helper to (re)build multi-search dropdown on streaming path.
-function rebuildStreamingDropdown(multiSets, currentIdx) {
+function rebuildStreamingDropdown(multiSets) {
   const sel = els.resultSetSelect;
   if (!multiSets || multiSets.length <= 1) {
     sel.style.display='none'; sel.innerHTML=''; return; }
   sel.style.display='inline-block';
-  const prev = (sel.value !== '' ? sel.value : String(currentIdx));
+  const prev = sel.value || '0';
   sel.innerHTML='';
   multiSets.forEach((s,i)=>{
     const opt=document.createElement('option');
@@ -1056,7 +1030,6 @@ async function runStream(endpoint, payload, started, controller) {
   buildTable([],[],[]); populateResultSetSelect(null); els.jsonOut.textContent='';
   // Multi-search streaming accumulation structures
   let multiSets = []; // each: { columns, rows, limited }
-  let currentSetIndex = 0;
   let streamingMulti = false;
   const res = await fetch(endpoint, {
     method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload), signal: controller? controller.signal:undefined
@@ -1091,22 +1064,21 @@ async function runStream(endpoint, payload, started, controller) {
             const idx = evt.index;
             // If first set, initialize overall view
             if (multiSets.length === 1) {
-              currentSetIndex = 0;
               buildTable(evt.columns, [], []);
             }
             // Rebuild dropdown if we now have >1 set
-            rebuildStreamingDropdown(multiSets, currentSetIndex);
+            rebuildStreamingDropdown(multiSets);
             setStatus(`Result set ${idx+1} start`);
         } else if (evt.event==='row') {
             if (streamingMulti && typeof evt.index === 'number' && multiSets[evt.index]) {
               const set = multiSets[evt.index];
               set.rows.push(evt.row); set.row_count = set.rows.length;
-              if (evt.index === currentSetIndex) {
+              if (evt.index === Number(els.resultSetSelect.value)) {
                 buildTable(set.columns, set.rows);
               }
               // Refresh dropdown option text to reflect new row counts
               if (multiSets.length > 1) {
-                rebuildStreamingDropdown(multiSets, currentSetIndex);
+                rebuildStreamingDropdown(multiSets);
               }
               els.perf.textContent = `stream sets ${multiSets.length} | rows set${evt.index+1}=${set.rows.length}`;
             } else { // single-search path
@@ -1121,7 +1093,7 @@ async function runStream(endpoint, payload, started, controller) {
               setStatus(`Result set ${evt.index+1} end (${evt.row_count} rows${evt.limited?' limited':''})`);
               // Final refresh for this result set to include limited flag
               if (multiSets.length > 1) {
-                rebuildStreamingDropdown(multiSets, currentSetIndex);
+                rebuildStreamingDropdown(multiSets);
               }
             }
     } else if (evt.event==='multi_end') {
@@ -1133,7 +1105,7 @@ async function runStream(endpoint, payload, started, controller) {
               );
               setStatus('OK');
               // Ensure dropdown exists even if earlier start events had an exception
-              rebuildStreamingDropdown(multiSets, currentSetIndex);
+              rebuildStreamingDropdown(multiSets);
               els.jsonOut.textContent = JSON.stringify({ status:'ok', result_sets: multiSets.map((s,i)=>({ index:i, columns:s.columns, rows:s.rows, row_count: s.row_count||s.rows.length, limited: !!s.limited, search: s.search })) }, null, 2);
             } else {
               showCompletionSummary(
@@ -1174,6 +1146,6 @@ async function runStream(endpoint, payload, started, controller) {
   flushEvents(buffer); // flush remainder
 }
 </script>
-<script src="positorium-terrain.js?v=0.9.0"></script>
+<script src="positorium-terrain.js?v=0.9.1"></script>
 </body>
 </html>

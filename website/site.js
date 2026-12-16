@@ -151,24 +151,7 @@ function showResult() {
   caption.className = "sr-only";
   caption.textContent = `Query result ${Number(resultSelect.value) + 1}`;
   table.append(caption);
-  const header = table.createTHead().insertRow();
-  set.columns.forEach((column) => {
-    const th = document.createElement("th");
-    th.scope = "col";
-    th.textContent = column;
-    header.append(th);
-  });
-  const body = table.createTBody();
-  set.rows.forEach((row) => {
-    const tr = body.insertRow();
-    row.forEach((cell, index) => {
-      const td = tr.insertCell();
-      td.textContent = cell.text;
-      td.dataset.kind = cell.kind;
-      td.dataset.column = set.columns[index];
-      td.title = cell.kind;
-    });
-  });
+  renderResultTable(table.createTHead(), table.createTBody(), set.columns, set.rows);
   tableResult.append(table);
 }
 

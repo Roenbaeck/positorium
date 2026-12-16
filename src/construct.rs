@@ -36,7 +36,6 @@ use crate::literal::LiteralValue;
 use crate::storage::{
     LogStore, ReplayedStore, StoreBackend, codec_records, posit_record_parts, role_record,
 };
-use bimap::BiMap;
 use core::hash::{BuildHasher, BuildHasherDefault, Hasher};
 use roaring::RoaringTreemap;
 use seahash::SeaHasher;
@@ -72,31 +71,6 @@ pub(crate) fn format_uuid(uuid: [u8; 16]) -> String {
 
 mod read_view;
 pub(crate) use read_view::{ReadView, ScriptView, SetPosting};
-
-/// Internal heterogeneous map keyed by `TypeId` used for storing per-value
-/// type bimap indices for posits.
-struct TypeMap {
-    // Stored values must be Send + Sync so keepers using TypeMap can be shared across threads safely.
-    map: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
-}
-
-impl TypeMap {
-    pub fn new() -> Self {
-        Self {
-            map: HashMap::new(),
-        }
-    }
-
-    pub fn get_mut<T: 'static + Send + Sync>(&mut self) -> Option<&mut T> {
-        self.map
-            .get_mut(&TypeId::of::<T>())
-            .and_then(|b| b.downcast_mut::<T>())
-    }
-
-    pub fn insert<T: 'static + Send + Sync>(&mut self, value: T) {
-        self.map.insert(TypeId::of::<T>(), Box::new(value));
-    }
-}
 
 // ------------- Thing -------------
 // Mem check example:
@@ -147,6 +121,12 @@ pub(crate) struct CreatedLiteralPosits {
 pub(crate) struct StagedPosits {
     prepared: Vec<Arc<Posit<LiteralValue>>>,
     positions: HashMap<Arc<Posit<LiteralValue>>, usize, OtherHasher>,
+}
+
+impl StagedPosits {
+    pub(crate) fn len(&self) -> usize {
+        self.prepared.len()
+    }
 }
 
 pub type ThingHasher = BuildHasherDefault<SeaHasher>;
@@ -372,11 +352,11 @@ impl AppearanceKeeper {
         self.keep_arc(Arc::new(appearance))
     }
     fn keep_arc(&mut self, keepsake: Arc<Appearance>) -> (Arc<Appearance>, bool) {
-        let previously_kept = !self.kept.insert(Arc::clone(&keepsake));
-        (
-            Arc::clone(self.kept.get(&keepsake).unwrap()),
-            previously_kept,
-        )
+        if self.kept.insert(Arc::clone(&keepsake)) {
+            (keepsake, false)
+        } else {
+            (Arc::clone(self.kept.get(&keepsake).unwrap()), true)
+        }
     }
     pub fn len(&self) -> usize {
         self.kept.len()
@@ -491,6 +471,9 @@ impl<V: DataType> Posit<V> {
     pub fn posit(&self) -> Thing {
         self.posit
     }
+    pub(crate) fn set_ref(&self) -> &Arc<AppearanceSet> {
+        &self.appearance_set
+    }
     pub fn appearance_set(&self) -> Arc<AppearanceSet> {
         Arc::clone(&self.appearance_set)
     }
@@ -539,95 +522,62 @@ impl<V: DataType> fmt::Display for Posit<V> {
     }
 }
 
-// This key needs to be defined in order to store posits in a TypeMap.
-
-pub struct PositKeeper {
-    kept: TypeMap,
-    length: usize,
+// Canonical lookup uses the proposition's contents, while the reverse index
+// uses its identity. Both point directly at the same immutable posit.
+struct PositIndex<V: DataType> {
+    by_value: HashSet<Arc<Posit<V>>, OtherHasher>,
+    by_id: HashMap<Thing, Arc<Posit<V>>, ThingHasher>,
 }
-impl Default for PositKeeper {
-    fn default() -> Self {
-        Self::new()
-    }
+
+#[derive(Default)]
+pub struct PositKeeper {
+    indexes: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
+    length: usize,
 }
 
 impl PositKeeper {
     pub fn new() -> Self {
-        Self {
-            kept: TypeMap::new(),
-            length: 0,
-        }
+        Self::default()
     }
+
+    fn index<V: 'static + DataType>(&mut self) -> &mut PositIndex<V> {
+        self.indexes
+            .entry(TypeId::of::<V>())
+            .or_insert_with(|| {
+                Box::new(PositIndex::<V> {
+                    by_value: HashSet::default(),
+                    by_id: HashMap::default(),
+                })
+            })
+            .downcast_mut()
+            .expect("each value type has its own posit index")
+    }
+
     pub fn keep<V: 'static + DataType>(&mut self, posit: Posit<V>) -> (Arc<Posit<V>>, bool) {
         self.keep_arc(Arc::new(posit))
     }
 
-    fn keep_arc<V: 'static + DataType>(
-        &mut self,
-        keepsake: Arc<Posit<V>>,
-    ) -> (Arc<Posit<V>>, bool) {
-        // ensure the map can work with this particular type combo
-        let map = if let Some(m) = self.kept.get_mut::<BiMap<Arc<Posit<V>>, Thing>>() {
-            m
+    fn keep_arc<V: 'static + DataType>(&mut self, posit: Arc<Posit<V>>) -> (Arc<Posit<V>>, bool) {
+        let index = self.index::<V>();
+        if !index.by_value.insert(Arc::clone(&posit)) {
+            return (Arc::clone(index.by_value.get(&posit).unwrap()), true);
+        }
+        if let Some(previous) = index.by_id.insert(posit.posit(), Arc::clone(&posit)) {
+            index.by_value.remove(&previous);
         } else {
-            self.kept
-                .insert::<BiMap<Arc<Posit<V>>, Thing>>(BiMap::<Arc<Posit<V>>, Thing>::new());
-            self.kept.get_mut::<BiMap<Arc<Posit<V>>, Thing>>().unwrap()
-        };
-        let keepsake_thing = keepsake.posit();
-        let mut previously_kept = false;
-        let thing = match map.get_by_left(&keepsake) {
-            Some(kept_thing) => {
-                previously_kept = true;
-                kept_thing
-            }
-            None => {
-                map.insert(Arc::clone(&keepsake), keepsake.posit());
-                self.length += 1;
-                &keepsake_thing
-            }
-        };
-        (
-            Arc::clone(map.get_by_right(thing).unwrap()),
-            previously_kept,
-        )
+            self.length += 1;
+        }
+        (posit, false)
     }
 
-    fn existing<V: 'static + DataType>(
-        &mut self,
-        candidate: &Arc<Posit<V>>,
-    ) -> Option<Arc<Posit<V>>> {
-        let identity = self
-            .kept
-            .get_mut::<BiMap<Arc<Posit<V>>, Thing>>()
-            .and_then(|map| map.get_by_left(candidate))
-            .copied()?;
-        self.kept
-            .get_mut::<BiMap<Arc<Posit<V>>, Thing>>()?
-            .get_by_right(&identity)
-            .map(Arc::clone)
-    }
     /// Returns the Thing id for a kept posit, or None if not found in the keeper.
     pub fn thing<V: 'static + DataType>(&mut self, posit: Arc<Posit<V>>) -> Option<Thing> {
-        let map = if let Some(m) = self.kept.get_mut::<BiMap<Arc<Posit<V>>, Thing>>() {
-            m
-        } else {
-            self.kept
-                .insert::<BiMap<Arc<Posit<V>>, Thing>>(BiMap::<Arc<Posit<V>>, Thing>::new());
-            self.kept.get_mut::<BiMap<Arc<Posit<V>>, Thing>>().unwrap()
-        };
-        map.get_by_left(&posit).copied()
+        self.index::<V>().by_value.get(&posit).map(|p| p.posit())
     }
+
     /// Returns the typed posit for a Thing id, or None if not a posit of type V.
     pub fn posit<V: 'static + DataType>(&mut self, thing: Thing) -> Option<Arc<Posit<V>>> {
-        let map = if let Some(m) = self.kept.get_mut::<BiMap<Arc<Posit<V>>, Thing>>() {
-            m
-        } else {
-            self.kept
-                .insert::<BiMap<Arc<Posit<V>>, Thing>>(BiMap::<Arc<Posit<V>>, Thing>::new());
-            self.kept.get_mut::<BiMap<Arc<Posit<V>>, Thing>>().unwrap()
-        };
-        map.get_by_right(&thing).map(Arc::clone)
+        self.index::<V>().by_id.get(&thing).cloned()
     }
     pub fn len(&self) -> usize {
         self.length
@@ -726,21 +676,15 @@ impl PersistenceMode {
 /// An embedded database. Share it with `Arc<Database>` to use it from several threads.
 pub struct Database {
     store_id: String,
+    pub(crate) store_uuid: [u8; 16],
     pub(crate) execution_owner: Mutex<()>,
     published_view: Mutex<Arc<ReadView>>,
     // owns a thing generator
     pub(crate) thing_generator: Arc<Mutex<ThingGenerator>>,
-    // owns keepers for the available constructs
     pub(crate) role_keeper: Arc<Mutex<RoleKeeper>>,
-    pub(crate) appearance_keeper: Arc<Mutex<AppearanceKeeper>>,
-    pub(crate) appearance_set_keeper: Arc<Mutex<AppearanceSetKeeper>>,
-    pub(crate) posit_keeper: Arc<Mutex<PositKeeper>>,
-    // owns lookups between constructs (similar to database indexes)
-    /// Reverse lookup: posit thing -> its appearance set (type-erased from value/time).
-    pub(crate) posit_thing_to_appearance_set_lookup:
-        Arc<Mutex<HashMap<Thing, Arc<AppearanceSet>, ThingHasher>>>,
-    /// Type-erased index: posit thing -> its time (for generic time filtering)
-    pub(crate) posit_time_lookup: Arc<Mutex<HashMap<Thing, Time, ThingHasher>>>,
+    // The writer deduplicates by content. The read view supplies the reverse
+    // direction for every committed posit, including during replay.
+    pub(crate) posits_by_content: Mutex<HashSet<Arc<Posit<LiteralValue>>, OtherHasher>>,
     // Append-only persistence owner. `None` is the in-memory mode.
     #[cfg(feature = "persistence")]
     store: Arc<Mutex<Option<LogStore>>>,
@@ -782,12 +726,6 @@ impl Database {
         // Create all the stuff that goes into a database engine
         let thing_generator = ThingGenerator::new();
         let role_keeper = RoleKeeper::new();
-        let appearance_keeper = AppearanceKeeper::new();
-        let appearance_set_keeper = AppearanceSetKeeper::new();
-        let posit_keeper = PositKeeper::new();
-        let posit_thing_to_appearance_set_lookup: HashMap<Thing, Arc<AppearanceSet>, ThingHasher> =
-            HashMap::default();
-        let posit_time_lookup: HashMap<Thing, Time, ThingHasher> = HashMap::default();
         // Create the database so that we can prime it before returning it
         #[cfg(feature = "persistence")]
         let persistent_id = store.as_ref().map(|store| store.store_uuid());
@@ -801,17 +739,12 @@ impl Database {
         };
         let database = Database {
             store_id: format_uuid(store_id),
+            store_uuid: store_id,
             execution_owner: Mutex::new(()),
             published_view: Mutex::new(Arc::new(ReadView::default())),
             thing_generator: Arc::new(Mutex::new(thing_generator)),
             role_keeper: Arc::new(Mutex::new(role_keeper)),
-            appearance_keeper: Arc::new(Mutex::new(appearance_keeper)),
-            appearance_set_keeper: Arc::new(Mutex::new(appearance_set_keeper)),
-            posit_keeper: Arc::new(Mutex::new(posit_keeper)),
-            posit_thing_to_appearance_set_lookup: Arc::new(Mutex::new(
-                posit_thing_to_appearance_set_lookup,
-            )),
-            posit_time_lookup: Arc::new(Mutex::new(posit_time_lookup)),
+            posits_by_content: Mutex::default(),
             #[cfg(feature = "persistence")]
             store: Arc::new(Mutex::new(store)),
         };
@@ -912,55 +845,40 @@ impl Database {
                 });
             }
         }
-        for posit in replayed.posits {
+        // The database is still private to open(). Resolve all replayed
+        // appearances under one role guard before another thread can use it.
+        let roles = self
+            .role_keeper
+            .lock()
+            .map_err(|e| DatabaseError::Lock(e.to_string()))?;
+        let posits = replayed.posits.into_iter().map(|posit| {
             let mut appearances = Vec::with_capacity(posit.appearances.len());
             for (role_identity, thing) in posit.appearances {
-                let role = self
-                    .role_keeper
-                    .lock()
-                    .map_err(|error| DatabaseError::Lock(error.to_string()))?
-                    .lookup(&role_identity)
-                    .ok_or_else(|| DatabaseError::DataCorruption {
-                        message: format!("missing replayed Role {role_identity}"),
-                    })?;
+                let role =
+                    roles
+                        .lookup(&role_identity)
+                        .ok_or_else(|| DatabaseError::DataCorruption {
+                            message: format!("missing replayed Role {role_identity}"),
+                        })?;
                 appearances.push(Arc::new(Appearance::new(thing, role)));
             }
-            let appearance_set = AppearanceSet::checked(appearances)?;
-            let (_, existed) = self.keep_posit_arc(
-                view,
-                Arc::new(Posit::new(
-                    posit.identity,
-                    appearance_set,
-                    posit.value,
-                    posit.time,
-                )),
-            )?;
-            if existed {
-                return Err(DatabaseError::DataCorruption {
-                    message: "duplicate Posit survived logical replay".to_string(),
-                });
-            }
-        }
+            Ok(Arc::new(Posit::new(
+                posit.identity,
+                AppearanceSet::checked(appearances)?,
+                posit.value,
+                posit.time,
+            )))
+        });
+        self.index_posits(view, posits)?;
+        drop(roles);
         view.finish_replay();
         for (identity, name) in BUILTIN_ROLES {
             self.ensure_builtin_role(view, identity, name)?;
         }
         Ok(())
     }
-    // functions to access the owned generator and keepers
     pub(crate) fn role_keeper(&self) -> Arc<Mutex<RoleKeeper>> {
         Arc::clone(&self.role_keeper)
-    }
-    pub(crate) fn posit_keeper(&self) -> Arc<Mutex<PositKeeper>> {
-        Arc::clone(&self.posit_keeper)
-    }
-    pub(crate) fn posit_thing_to_appearance_set_lookup(
-        &self,
-    ) -> Arc<Mutex<HashMap<Thing, Arc<AppearanceSet>, ThingHasher>>> {
-        Arc::clone(&self.posit_thing_to_appearance_set_lookup)
-    }
-    pub(crate) fn posit_time_lookup(&self) -> Arc<Mutex<HashMap<Thing, Time, ThingHasher>>> {
-        Arc::clone(&self.posit_time_lookup)
     }
 
     pub fn flush(&self) -> Result<(), DatabaseError> {
@@ -1118,63 +1036,56 @@ impl Database {
             })
             .collect())
     }
-    /// Intern the members of a committed set. The writer also uses this path
-    /// during replay, so failed batches cannot affect catalog counts.
-    fn intern_appearance_set(&self, set: &mut Arc<AppearanceSet>) -> Result<(), DatabaseError> {
-        let mut sets = self
-            .appearance_set_keeper
+
+    /// Index one committed batch or replay. Readers use the published ReadView,
+    /// so the ordered writer can hold the structural catalogs for the whole batch.
+    fn index_posits(
+        &self,
+        view: &mut ReadView,
+        posits: impl ExactSizeIterator<Item = Result<Arc<Posit<LiteralValue>>, DatabaseError>>,
+    ) -> Result<(), DatabaseError> {
+        let count = posits.len();
+        if count == 0 {
+            return Ok(());
+        }
+
+        let mut things = self
+            .thing_generator
             .lock()
             .map_err(|e| DatabaseError::Lock(e.to_string()))?;
-        if let Some(existing) = sets.kept.get(set) {
-            *set = Arc::clone(existing);
-        } else {
-            let mut appearances = self
-                .appearance_keeper
-                .lock()
-                .map_err(|e| DatabaseError::Lock(e.to_string()))?;
-            for member in Arc::make_mut(&mut Arc::make_mut(set).appearances) {
-                *member = appearances.keep_arc(Arc::clone(member)).0;
+        let mut keeper = self
+            .posits_by_content
+            .lock()
+            .map_err(|e| DatabaseError::Lock(e.to_string()))?;
+        // Each new posit owns one freshly reserved identity. Only the first
+        // occurrence of an appearance can introduce an additional Thing.
+        things.retained.reserve(count);
+        keeper.reserve(count);
+        for posit in posits {
+            let mut posit = posit?;
+            let set = &mut Arc::make_mut(&mut posit).appearance_set;
+            if let Some(existing) = view.canonical_set(set) {
+                *set = existing;
+            } else {
+                for member in Arc::make_mut(&mut Arc::make_mut(set).appearances) {
+                    if let Some(existing) = view.canonical_appearance(member) {
+                        *member = Arc::clone(existing);
+                    } else {
+                        things.retain(member.thing());
+                    }
+                }
             }
-            sets.kept.insert(Arc::clone(set));
+            if !keeper.insert(Arc::clone(&posit)) {
+                return Err(DatabaseError::DataCorruption {
+                    message: "duplicate Posit in committed batch".into(),
+                });
+            }
+            things.retain(posit.posit());
+            view.insert_posit(posit);
         }
         Ok(())
     }
 
-    fn keep_posit_arc(
-        &self,
-        view: &mut ReadView,
-        mut posit: Arc<Posit<LiteralValue>>,
-    ) -> Result<(Arc<Posit<LiteralValue>>, bool), DatabaseError> {
-        self.intern_appearance_set(&mut Arc::make_mut(&mut posit).appearance_set)?;
-        let (kept_posit, previously_kept) = self
-            .posit_keeper
-            .lock()
-            .map_err(|error| DatabaseError::Lock(error.to_string()))?
-            .keep_arc(posit);
-        if !previously_kept {
-            {
-                let mut things = self
-                    .thing_generator
-                    .lock()
-                    .map_err(|e| DatabaseError::Lock(e.to_string()))?;
-                things.retain(kept_posit.posit());
-                for member in kept_posit.appearance_set.appearances() {
-                    things.retain(member.thing());
-                }
-            }
-            self.posit_thing_to_appearance_set_lookup
-                .lock()
-                .map_err(|error| DatabaseError::Lock(error.to_string()))?
-                .insert(kept_posit.posit(), kept_posit.appearance_set());
-            // Record posit time in type-erased lookup for generic time filtering
-            self.posit_time_lookup
-                .lock()
-                .map_err(|error| DatabaseError::Lock(error.to_string()))?
-                .insert(kept_posit.posit(), kept_posit.time().clone());
-            view.insert_posit(Arc::clone(&kept_posit));
-        }
-        Ok((kept_posit, previously_kept))
-    }
     pub(crate) fn stage_asserted(
         &self,
         batch: &mut StagedPosits,
@@ -1278,38 +1189,30 @@ impl Database {
         } = batch;
         drop(positions);
         #[cfg(feature = "persistence")]
-        if !prepared.is_empty() || !roles.is_empty() {
-            let mut records: Vec<_> = roles.iter().map(role_record).collect();
-            records.extend(
-                prepared
-                    .iter()
-                    .map(|posit| {
-                        posit_record_parts(
-                            posit.posit(),
-                            &posit.appearance_set(),
-                            posit.value(),
-                            posit.time(),
-                        )
-                    })
-                    .collect::<Result<Vec<_>, _>>()?,
-            );
-            let mut store = self
+        if (!prepared.is_empty() || !roles.is_empty())
+            && let Some(store) = self
                 .store
                 .lock()
-                .map_err(|error| DatabaseError::Lock(error.to_string()))?;
-            if let Some(store) = store.as_mut() {
-                store.append_batch(&records)?;
+                .map_err(|error| DatabaseError::Lock(error.to_string()))?
+                .as_mut()
+        {
+            let mut records = Vec::with_capacity(roles.len() + prepared.len());
+            records.extend(roles.iter().map(role_record));
+            for posit in &prepared {
+                records.push(posit_record_parts(
+                    posit.posit(),
+                    posit.set_ref(),
+                    posit.value(),
+                    posit.time(),
+                )?);
             }
+            store.append_batch(&records)?;
         }
 
         for role in roles {
             self.keep_role(view, role)?;
         }
-        for posit in prepared {
-            let (_, existed) = self.keep_posit_arc(view, posit)?;
-            debug_assert!(!existed);
-        }
-        Ok(())
+        self.index_posits(view, prepared.into_iter().map(Ok))
     }
 
     fn stage_literal_posits(
@@ -1325,14 +1228,14 @@ impl Database {
             .thing_generator
             .lock()
             .map_err(|err| DatabaseError::Lock(err.to_string()))?;
-        let mut keeper = self
-            .posit_keeper
+        let committed = self
+            .posits_by_content
             .lock()
             .map_err(|err| DatabaseError::Lock(err.to_string()))?;
         for (appearance_set, value, time) in posits {
             let candidate = Arc::new(Posit::new(generator.reserve(), appearance_set, value, time));
-            if let Some(existing) = keeper.existing(&candidate) {
-                sources.push(existing);
+            if let Some(existing) = committed.get(&candidate) {
+                sources.push(Arc::clone(existing));
             } else {
                 let index = batch
                     .positions
@@ -1346,6 +1249,41 @@ impl Database {
             }
         }
         Ok(sources)
+    }
+}
+
+#[cfg(test)]
+mod posit_keeper_tests {
+    use super::*;
+
+    #[test]
+    fn both_lookup_directions_share_the_canonical_posit_per_type() {
+        let role = Arc::new(Role::new(10, "item".into(), false));
+        let set = AppearanceSet::checked(vec![Arc::new(Appearance::new(11, role))]).unwrap();
+        let integer =
+            |id, value: i64| Posit::new(id, Arc::clone(&set), value, Time::new_beginning_of_time());
+        let mut keeper = PositKeeper::new();
+        let (first, existed) = keeper.keep(integer(20, 1));
+        assert!(!existed);
+        let (again, existed) = keeper.keep(integer(21, 1));
+        assert!(existed);
+        assert!(Arc::ptr_eq(&first, &again));
+        assert_eq!(keeper.thing(again), Some(20));
+        assert!(Arc::ptr_eq(&keeper.posit::<i64>(20).unwrap(), &first));
+        assert!(keeper.posit::<i64>(21).is_none());
+        assert!(keeper.posit::<String>(20).is_none());
+        keeper.keep(Posit::new(
+            21,
+            Arc::clone(&set),
+            "1".to_owned(),
+            Time::new_beginning_of_time(),
+        ));
+        let (replacement, existed) = keeper.keep(integer(20, 2));
+        assert!(!existed);
+        assert_eq!(keeper.thing(first), None);
+        assert_eq!(keeper.thing(replacement), Some(20));
+        assert_eq!(keeper.posit::<String>(21).unwrap().value(), "1");
+        assert_eq!(keeper.len(), 2);
     }
 }
 
@@ -1384,7 +1322,7 @@ mod append_store_tests {
 
         let restored =
             Database::new(PersistenceMode::File(path.to_string_lossy().into_owned())).unwrap();
-        assert_eq!(restored.posit_keeper.lock().unwrap().len(), 2);
+        assert_eq!(restored.posits_by_content.lock().unwrap().len(), 2);
         drop(restored);
         let _ = std::fs::remove_dir_all(path);
     }
@@ -1464,9 +1402,51 @@ mod append_store_tests {
 
         let restored =
             Database::new(PersistenceMode::File(path.to_string_lossy().into_owned())).unwrap();
-        assert_eq!(restored.posit_keeper.lock().unwrap().len(), 2);
+        assert_eq!(restored.posits_by_content.lock().unwrap().len(), 2);
         drop(restored);
         let _ = std::fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn failed_typed_batch_keeps_the_published_view_and_replay_unchanged() {
+        use crate::{BatchTime::Now, InsertError, PositInput};
+        for failure in [InjectedFailure::LogWrite, InjectedFailure::ManifestCommit] {
+            let path = std::env::temp_dir().join(format!(
+                "positorium-failed-typed-{failure:?}-{}",
+                format_uuid(new_store_uuid().unwrap())
+            ));
+            let db = Database::open(&path).unwrap();
+            db.execute("add role status;").unwrap();
+            let set = [(db.thing_ref(THING_ROLE_ID), db.role_ref("status").unwrap())];
+            let source = db.thing_ref(CLASS_ROLE_ID);
+            let rows = [
+                PositInput::new(&set, 1, Now).and_assert(source, 80, Now),
+                PositInput::new(&set, 2, Now).and_assert(source, 0, Now),
+            ];
+            db.store
+                .lock()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .inject_failure(failure);
+            assert!(matches!(
+                db.insert_posits(&rows),
+                Err(InsertError::Database(DatabaseError::Persistence(_)))
+            ));
+            assert_eq!(db.read_view().posit_count(), 0);
+            assert_eq!(db.posits_by_content.lock().unwrap().len(), 0);
+            assert!(
+                db.insert_posits(&rows).is_err(),
+                "failed writer must remain closed"
+            );
+            drop(db);
+
+            let reopened = Database::open(&path).unwrap();
+            assert_eq!(reopened.read_view().posit_count(), 0);
+            assert_eq!(reopened.insert_posits(&rows).unwrap().inserted, 4);
+            drop(reopened);
+            std::fs::remove_dir_all(path).unwrap();
+        }
     }
 
     #[test]
@@ -1499,18 +1479,18 @@ mod append_store_tests {
                 )
                 .unwrap_err();
             assert!(error.to_string().contains("injected"), "{error}");
-            assert_eq!(database.posit_keeper.lock().unwrap().len(), 0);
+            assert_eq!(database.posits_by_content.lock().unwrap().len(), 0);
             assert_eq!(
                 database.thing_generator.lock().unwrap().len(),
                 things_before
             );
-            assert_eq!(database.appearance_keeper.lock().unwrap().len(), 0);
-            assert_eq!(database.appearance_set_keeper.lock().unwrap().len(), 0);
+            assert_eq!(database.read_view().appearance_count(), 0);
+            assert_eq!(database.read_view().appearance_set_count(), 0);
             drop(database);
 
             let restored =
                 Database::new(PersistenceMode::File(path.to_string_lossy().into_owned())).unwrap();
-            assert_eq!(restored.posit_keeper.lock().unwrap().len(), 0);
+            assert_eq!(restored.posits_by_content.lock().unwrap().len(), 0);
             drop(restored);
             let _ = std::fs::remove_dir_all(path);
         }

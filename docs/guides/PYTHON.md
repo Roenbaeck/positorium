@@ -69,10 +69,12 @@ for row in result_set:
 search. A `ResultSet` exposes `columns`, `rows`, `row_count`, `limited`, and the
 source `search`. Rows can be indexed by position or projected column name.
 
-Every `Cell` contains a stable `kind` and exact `text`. Positorium deliberately
-does not turn `+0010.00` into a Python float or normalize JSON, strings, or time
-precision. Use `result_set.to_dicts(text=True)` when only the exact strings are
-needed.
+Every `Cell` contains a stable `kind` and exact `text`. The field
+`cell.family` gives the type of a literal, such as `"string"` for
+`row["name"]` or `"decimal"` for `+0010.00`. Other kinds have `None`.
+The text preserves numeric spelling, JSON formatting, string escapes and time
+precision. Use `result_set.to_dicts(text=True)` when only the exact strings
+are needed.
 
 Pandas remains optional:
 
@@ -189,7 +191,7 @@ All database exceptions derive from `PositoriumError`. Useful subclasses include
 The package exports `PYTHON_INTERFACE_VERSION`, `TRAQULA_VERSION`, and
 `TERRAIN_VERSION`. Python interface 1 is documented in
 [Contracts](../reference/CONTRACTS.md). The distribution version follows PEP
-440, so Cargo `0.3.5-beta.10` is installed as Python `0.3.5b10`.
+440, so Cargo `0.4.0-beta.11` is installed as Python `0.4.0b11`.
 
 ## Publishing a release
 

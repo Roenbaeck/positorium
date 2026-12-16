@@ -51,7 +51,7 @@ impl<'a> Writer<'a> {
     }
 }
 
-fn check_reference(
+pub(super) fn check_reference(
     view: &ReadView,
     generator: &crate::construct::ThingGenerator,
     kind: ResultCellKind,

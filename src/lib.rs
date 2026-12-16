@@ -4,7 +4,7 @@
 //! feature, `Database::open(path)` creates or reopens an append-only store directory.
 //!
 //! ```
-//! use positorium::{Database, ExecutionOptions, Result, ResultCellKind};
+//! use positorium::{Database, ExecutionOptions, LiteralFamily, Result, ResultCellKind};
 //!
 //! fn main() -> Result<()> {
 //!     let db = Database::memory()?;
@@ -16,6 +16,7 @@
 //!     )?;
 //!     let name = set.cell(0, "n").unwrap();
 //!     assert_eq!(name.kind, ResultCellKind::Literal);
+//!     assert_eq!(name.family, Some(LiteralFamily::String));
 //!     assert_eq!(name.as_str(), r#""Ada""#);
 //!     Ok(())
 //! }
@@ -23,9 +24,11 @@
 //!
 //! [`Database::execute`] returns ordered result sets. [`Database::execute_one`]
 //! expects a single projection, which may have any number of rows. [`ResultCell`]
-//! carries the kind and exact text of a value, including numeric scale and time precision.
+//! carries the kind, optional literal family and exact text, including numeric scale and time precision.
 //! [`ExecutionOptions`] accepts parameters, a fixed clock, a cancellation token and
 //! query budgets. [`Engine`] also supports streaming results and explaining searches.
+//! For pre-resolved identities, [`Database::insert_posits`] appends a typed batch
+//! of targets and optional assertions in one atomic command.
 //!
 //! For a durable embedded dependency, disable default features and select `persistence`.
 //! For memory-only use, disable default features. The defaults also build the HTTP service
@@ -71,9 +74,11 @@ pub use terrain::{
     TerrainRoleRef, TerrainRoleSupport, TerrainRoleTotal, TerrainScope,
 };
 pub use traqula::{
-    CONSTRAINT_REPORT_VERSION, CONSTRAINT_VERSION, CancellationToken, CollectedResult,
-    CollectedResultSet, Engine, ExecutionMetadata, ExecutionOptions, ExecutionParameter,
-    ExecutionWarning, MultiStreamCallbacks, PlanAccess, PlanBinding, PlanCutoff, PlanDomain,
-    PlanNode, PlanOperator, PlanOrder, QUERY_PLAN_VERSION, QueryLimits, QueryPlan, ResultCell,
-    ResultCellKind, RowSink, SinkFlow, TRAQULA_VERSION,
+    AssertionInput, BatchTime, CONSTRAINT_REPORT_VERSION, CONSTRAINT_VERSION, CancellationToken,
+    CollectedResult, CollectedResultSet, Engine, ExecutionMetadata, ExecutionOptions,
+    ExecutionParameter, ExecutionWarning, InsertError, InsertOptions, InsertResult,
+    MAX_INSERT_ROWS, MultiStreamCallbacks, PlanAccess, PlanBinding, PlanCutoff, PlanDomain,
+    PlanNode, PlanOperator, PlanOrder, PositIdentities, PositInput, QUERY_PLAN_VERSION,
+    QueryLimits, QueryPlan, ResultCell, ResultCellKind, RoleRef, RowSink, SinkFlow,
+    TRAQULA_VERSION, ThingRef,
 };

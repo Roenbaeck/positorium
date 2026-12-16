@@ -12,6 +12,176 @@ floor across several atomic batch sizes, physical size at two scales, warm
 startup replay, full and selective query shapes, historical selection, and both
 dense and sparse bitmap construction.
 
+## 2026-12-16 index structures and shared lookups
+
+The starting point here **already includes** the paged identity index
+described below. These paired reruns use the same Apple M1 Pro, Rust 1.98.0,
+release profile and persistence feature. Each cell shows the baseline
+followed by the revised indexes. Total time and peak RSS are medians of
+five processes per build, alternating which build ran first. Index time
+uses three separately instrumented processes per build.
+
+The issue #12 fixture inserts 50,000 values and 50,000 assertions. The
+populated cases start with another 50,000 asserted values. All 16 cases
+passed separate result checks, including reopening each disk store.
+
+| Store | Initial data | Targets per call | Typed indexing ms | Typed total ms | Traqula total ms | Typed peak MiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Memory | Fresh | 2,000 | 127.7 → 97.6 | 181.7 → 148.6 | 421.0 → 392.0 | 58.4 → 45.2 |
+| Memory | Fresh | 16,000 | 111.5 → 86.4 | 163.9 → 136.7 | 402.1 → 373.5 | 64.0 → 52.5 |
+| Memory | Populated | 2,000 | 169.3 → 126.8 | 229.5 → 186.0 | 476.5 → 429.2 | 115.9 → 89.8 |
+| Memory | Populated | 16,000 | 159.1 → 120.5 | 229.6 → 182.9 | 456.8 → 421.8 | 119.4 → 93.2 |
+| Disk | Fresh | 2,000 | 148.9 → 117.8 | 580.5 → 564.3 | 832.4 → 796.9 | 59.0 → 45.7 |
+| Disk | Fresh | 16,000 | 115.2 → 90.9 | 291.5 → 263.3 | 529.4 → 498.1 | 70.4 → 61.4 |
+| Disk | Populated | 2,000 | 189.7 → 141.2 | 642.2 → 570.9 | 873.0 → 832.1 | 119.8 → 101.0 |
+| Disk | Populated | 16,000 | 170.0 → 127.0 | 341.4 → 300.0 | 593.5 → 546.6 | 130.8 → 109.4 |
+
+The writer keeps one hash set for deduplication by posit contents. The
+read view supplies canonical appearances, canonical sets and the reverse
+lookup by ID, including time and appearance set. Each role's bitmap also
+carries its literal-family mask.
+
+### Distribution and snapshot checks
+
+A posting contains all posit IDs for one appearance set or value fingerprint.
+One ID fits inline. Short postings use sorted vectors, then switch to Roaring
+bitmaps above 32 IDs. Thresholds of 16, 32 and 64 gave similar times. At 20
+IDs per history, raising the threshold from 16 to 32 reduced peak RSS from
+31.5 to 29.3 MiB. Raising it to 64 yielded 29.2 MiB. The 32-ID threshold
+also bounds the cost of inserting out of order during replay.
+
+The first five rows below insert 50,000 unasserted integers into memory in
+batches of 16,000. The history cases vary both the number of values per set
+and the number of occurrences per value. The last two rows repeat the
+populated asserted workload in ten batches of 5,000. In the last row one
+additional reader pins the prior view before each batch until the run ends.
+Reader setup is outside the insertion timer.
+
+| Workload | Typed total ms | Peak MiB |
+| --- | ---: | ---: |
+| Unique values | 73.8 → 65.1 | 32.7 → 27.2 |
+| Two occurrences per value | 77.5 → 66.0 | 43.8 → 26.4 |
+| Four entries per history | 111.1 → 85.9 | 74.8 → 44.0 |
+| Twenty entries per history | 72.6 → 63.6 | 35.9 → 29.5 |
+| One hundred occurrences per value | 69.3 → 59.3 | 28.2 → 22.5 |
+| Ten batches, no readers | 222.9 → 174.4 | 115.0 → 90.3 |
+| Ten batches, ten pinned readers | 221.8 → 167.4 | 127.7 → 103.0 |
+
+On the populated fixture with 100,000 measurements and their assertions,
+a role scan returning one value with `limit 1` took 9.30 → 8.71 µs.
+Borrowing the posting reduced the smallest successful query workspace
+cap from 25,601,069 to 1,645 bytes. This measures the engine's reservations.
+An exact value lookup took 13.40 → 13.48 µs, a full measurement scan
+98.9 → 96.9 ms, and Terrain capture and aggregation 114.5 → 85.8 ms.
+Each process averaged 8,000 calls for the two selective queries.
+
+The identity generator retains its hash set. A separate membership test
+inserted and checked 100,000 IDs using the production hash function and
+a Roaring treemap. Seven-process median peak RSS was 3.0 MiB for the hash
+set on both dense and sparse inputs. Roaring used 2.0 MiB on consecutive
+IDs and 24.3 MiB when IDs were spaced `2^32` apart. This stress case
+puts every ID in its own high-word bucket. The hash set gives predictable
+space use across both layouts and preserves the existing iterator API.
+
+Run the Criterion checks for value frequency and asserted inserts with
+
+```sh
+cargo bench --locked --no-default-features --features persistence --bench benchmark -- \
+  'append/(value_posting_length|resolved)' --quick
+```
+
+## 2026-12-16 initial indexing improvements for 50,000 asserted values
+
+The [issue #12](https://github.com/Roenbaeck/positorium/issues/12) workload
+below creates 100,000 posits, including one assertion per value. Each pair
+shows the original typed-insert build followed by the same build with the
+index changes. Both versions ran again on the same machine, alternating
+execution order. The populated cases start with 100,000 additional posits.
+
+| Store | Initial data | Targets per call | Typed indexing ms | Typed total ms | Traqula total ms | Typed peak MiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Memory | Fresh | 2,000 | 251.4 → 124.0 | 338.4 → 176.9 | 598.4 → 421.1 | 90.7 → 58.3 |
+| Memory | Fresh | 16,000 | 214.4 → 111.2 | 293.7 → 162.8 | 540.6 → 408.8 | 96.2 → 64.4 |
+| Memory | Populated | 2,000 | 391.2 → 171.4 | 519.2 → 231.5 | 770.3 → 475.2 | 181.7 → 116.2 |
+| Memory | Populated | 16,000 | 330.8 → 160.3 | 425.2 → 217.5 | 665.7 → 463.5 | 189.2 → 119.9 |
+| Disk | Fresh | 2,000 | 275.0 → 147.7 | 747.5 → 604.7 | 974.8 → 833.6 | 91.8 → 58.8 |
+| Disk | Fresh | 16,000 | 219.1 → 115.3 | 397.9 → 289.8 | 639.3 → 532.3 | 102.7 → 71.1 |
+| Disk | Populated | 2,000 | 415.1 → 198.8 | 916.0 → 643.3 | 1,152.6 → 876.4 | 186.8 → 120.9 |
+| Disk | Populated | 16,000 | 331.7 → 166.9 | 523.2 → 341.7 | 779.5 → 572.9 | 198.8 → 131.5 |
+
+Indexing covers the canonical keepers and read-view updates after the
+durable append and before publication. These times are medians of three
+instrumented runs. Totals and peak RSS are medians of five uninstrumented
+processes using the setup below. All 16 optimized cases passed the separate
+result checks, including reopening every disk store.
+
+Both entry points now update the keeper indexes under one set of locks per
+batch. The read view groups nearby identities into sparse 64-slot pages
+and reuses the set posting to decide when to append a new appearance set.
+Memory-only stores also skip building log records. Disk stores retain the
+same commit and sync boundaries, which account for more of the elapsed
+time at smaller batch sizes.
+
+To check the effect on smaller operations, five more processes per build
+loaded the fresh memory fixture in batches of 16,000. The median time to
+join all 50,000 values to their assertions fell from 252.0 to 223.8 ms.
+An exact value lookup returning the metric, segment and time took 13.7
+and 13.3 µs per call over 80,000 lookups. Appending 1,000 more asserted
+values one at a time took 22.1 and 14.8 µs per typed call, respectively.
+
+## 2026-12-16 typed batch inserts before the index changes
+
+The [issue #12](https://github.com/Roenbaeck/positorium/issues/12) comparison
+writes 50,000 integer values, each with a 100% assertion. Both paths use the
+same 50 metrics, segment, source, 1,000 months and fixed clock. Lookup happens
+before timing. A fresh store contains only the setup data. A populated store
+also contains 50,000 earlier values and their assertions. The timed interval
+includes building each command or row vector and executing all batches.
+
+These are medians of five fresh processes per case on an Apple M1 Pro with
+Rust 1.98.0, optimized builds, default features disabled and `persistence`
+enabled. Peak RSS covers the full process including setup, measured with
+`/usr/bin/time -l`. Verification ran separately to keep the result rows out
+of the memory measurements.
+
+| Store | Initial data | Targets per call | Traqula ms | Typed ms | Traqula peak MiB | Typed peak MiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Memory | Fresh | 2,000 | 600.0 | 336.8 | 169.5 | 91.1 |
+| Memory | Fresh | 16,000 | 531.3 | 293.9 | 175.0 | 95.6 |
+| Memory | Populated | 2,000 | 772.7 | 510.7 | 248.5 | 180.1 |
+| Memory | Populated | 16,000 | 673.6 | 426.5 | 266.0 | 188.6 |
+| Disk | Fresh | 2,000 | 996.5 | 741.7 | 169.3 | 91.4 |
+| Disk | Fresh | 16,000 | 635.6 | 410.3 | 179.1 | 102.7 |
+| Disk | Populated | 2,000 | 1,153.0 | 900.5 | 252.9 | 184.5 |
+| Disk | Populated | 16,000 | 764.1 | 523.1 | 270.4 | 198.3 |
+
+Separate instrumented builds measured the phases below on fresh file-backed
+stores. Each cell is the median cumulative time in milliseconds over three
+processes. The validation column includes parameter resolution, command
+expansion and identity checks. Indexing includes the canonical keepers.
+Publication includes releasing the previous read view. Log sync measures
+`sync_all` on the log. Manifest time includes the manifest and directory
+syncs. Independent medians and unmeasured overhead keep the columns from
+summing to the end-to-end times above.
+
+| Path | Batch | Caller preparation | Parse | Validation | Stage | Encode and frame | Log sync | Manifest | Index | Publish |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Traqula | 2,000 | 4.1 | 165.3 | 85.4 | 37.3 | 58.4 | 105.3 | 230.1 | 279.9 | 25.3 |
+| Typed | 2,000 | 2.0 | 0 | 11.2 | 38.0 | 60.7 | 102.4 | 218.8 | 267.5 | 24.4 |
+| Traqula | 16,000 | 3.5 | 163.0 | 86.1 | 37.5 | 58.5 | 21.4 | 39.8 | 213.6 | 8.0 |
+| Typed | 16,000 | 2.0 | 0 | 10.5 | 38.6 | 58.9 | 21.0 | 39.0 | 217.2 | 8.3 |
+
+All 16 cases passed a separate check of every value, metric, segment, source,
+certainty and both times. File-backed checks reopened the store and verified
+the number of committed batches, physical posits and absence of an ignored
+tail. The Criterion group runs the same end-to-end workloads. Its estimates
+use Criterion sampling, with setup and teardown excluded.
+
+```sh
+cargo bench --locked --no-default-features --features persistence --bench benchmark -- \
+  'append/resolved' --quick
+```
+
 ## 2026-12-16 selective information in effect
 
 The [issue #11](https://github.com/Roenbaeck/positorium/issues/11) workload

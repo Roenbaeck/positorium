@@ -13,6 +13,8 @@ use std::rc::Rc;
 #[cfg(feature = "persistence")]
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(feature = "persistence")]
+mod bulk;
 mod constraints;
 mod incremental;
 mod temporal;
@@ -439,6 +441,7 @@ fn report_result_set(layout: &str, size: u64, measured: &ResultSet) {
 criterion_group!(
     benches,
     append_and_storage_benchmarks,
+    bulk::benchmarks,
     replay_benchmarks,
     query_benchmarks,
     temporal::benchmarks,

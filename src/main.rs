@@ -118,6 +118,15 @@ async fn real_main() -> Result<()> {
             ))
         })?;
     let mut server_config = positorium::server::ServerConfig::default();
+    if let Some(value) = setting(&settings_lookup, "http_compression")? {
+        server_config.compression = value;
+    }
+    if let Some(value) = setting(&settings_lookup, "http_compression_min_bytes")? {
+        server_config.compression_min_bytes = value;
+    }
+    if let Some(value) = setting(&settings_lookup, "http_compression_sse")? {
+        server_config.compression_sse = value;
+    }
     if let Some(value) = setting(&settings_lookup, "http_request_body_bytes")? {
         server_config.request_body_bytes = value;
     }

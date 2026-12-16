@@ -20,6 +20,10 @@ test("all four examples return real evidence and a typed execution plan", async 
   await page.goto("/");
   await run(page);
   await expect(page.locator("#table-result tbody tr")).toHaveCount(2);
+  await expect(page.locator("#table-result th .column-type")).toHaveText([
+    "string", "string", "certainty",
+  ]);
+  await expect(page.locator("#table-result .badge")).toHaveCount(0);
   await expect(page.locator("#table-result")).toContainText('"high risk"');
   await expect(page.locator("#table-result")).toContainText('"needs review"');
   await expect(page.locator("#table-result")).not.toContainText('"low risk"');
@@ -28,6 +32,10 @@ test("all four examples return real evidence and a typed execution plan", async 
   expect(output.interface_version).toBe("1");
   expect(output.traqula_version).toBe(1);
   expect(output.result_sets[0].rows).toHaveLength(2);
+  expect(output.result_sets[0].rows[0][2]).toMatchObject({
+    kind: "literal",
+    family: "certainty",
+  });
   await page.getByRole("button", { name: "Table", exact: true }).click();
   await page.locator("[data-example=rewind]").click();
   await run(page);
@@ -51,6 +59,99 @@ test("all four examples return real evidence and a typed execution plan", async 
   expect(plan).toHaveProperty("version", 2);
   expect(errors).toEqual([]);
   expect(external).toEqual([]);
+});
+
+for (const studio of [false, true]) {
+  test(`${studio ? "Studio" : "playground"} labels only mixed columns per cell`, async ({
+    page,
+  }) => {
+    await page.goto(studio ? "/studio.html" : "/");
+    if (studio)
+      await expect(page.locator("#statusBar")).toContainText("Quick example loaded");
+    await page.locator(studio ? "#script" : "#query-editor").fill(`
+      add role reading;
+      add posit [{(+one, reading)}, 160, '2022'],
+                [{(+two, reading)}, +001.00, '2023'],
+                [{(+three, reading)}, 95%, '2024'],
+                [{(+four, reading)}, '2024-05', '2025'];
+      search [{(?item, reading)}, ?v, ?t] return ?item, ?v, ?t order by ?t;
+      search [{(*, reading)}, ?v, ?t] where ?v === 160 return ?v, ?t;
+    `);
+    if (studio) {
+      await page.locator("#runBtn").click();
+      await expect(page.locator("#statusBar")).toContainText("Query complete");
+    } else {
+      await run(page);
+    }
+
+    const table = page.locator(studio ? "#resultsTable" : "#table-result");
+    const headers = table.locator("th .column-type");
+    await expect(headers).toHaveText([
+      "thing", "certainty, decimal, integer, time literal", "time",
+    ]);
+    await expect(table.locator("td:nth-child(2) .badge")).toHaveText([
+      "integer", "decimal", "certainty", "time literal",
+    ]);
+    await expect(table.locator(".badge")).toHaveCount(4);
+    await expect(table.locator("tbody")).toContainText("+001.00");
+
+    await page.locator(studio ? "#resultSetSelect" : "#result-set").selectOption("1");
+    await expect(headers).toHaveText(["integer", "time"]);
+    await expect(table.locator(".badge")).toHaveCount(0);
+    await expect(table.locator("td")).toHaveText(["160", "2022"]);
+  });
+}
+
+test("Studio updates earlier badges when a new type arrives in the selected stream", async ({
+  page,
+}) => {
+  await page.goto("/studio.html");
+  await expect(page.locator("#statusBar")).toContainText("Quick example loaded");
+  // Hold a stream open so the selection can change between row events.
+  await page.evaluate(() => {
+    document.querySelector("#wasmMode").checked = false;
+    document.querySelector("#streamMode").checked = true;
+    const stream = new ReadableStream({
+      start(controller) {
+        window.sendEvents = (events) => {
+          for (const event of events) {
+            const data = `data: ${JSON.stringify(event)}\n\n`;
+            controller.enqueue(new TextEncoder().encode(data));
+          }
+          if (!events.length) controller.close();
+        };
+      },
+    });
+    window.fetch = async () => new Response(stream);
+  });
+  const send = (...events) => page.evaluate((batch) => window.sendEvents(batch), events);
+  await page.locator("#runBtn").click();
+  await send(
+    { event: "result_set_start", index: 0, columns: ["older"] },
+    { event: "row", index: 0, row: [{ kind: "literal", text: "123" }] },
+    { event: "result_set_end", index: 0, row_count: 1 },
+    { event: "result_set_start", index: 1, columns: ["value"] },
+  );
+  const header = page.locator("#resultsTable .column-type");
+  const badges = page.locator("#resultsTable .badge");
+  await expect(header).toHaveText("literal");
+  await page.locator("#resultSetSelect").selectOption("1");
+  await expect(header).toHaveCount(0);
+  await send({ event: "row", index: 1, row: [
+    { kind: "literal", text: "123", family: "integer" },
+  ] });
+  await expect(header).toHaveText("integer");
+  await expect(badges).toHaveCount(0);
+  await send(
+    { event: "row", index: 1, row: [
+      { kind: "literal", text: "95%", family: "certainty" },
+    ] },
+    { event: "result_set_end", index: 1, row_count: 2 },
+    { event: "multi_end", total_rows: 3 },
+  );
+  await send();
+  await expect(header).toHaveText("certainty, integer");
+  await expect(badges).toHaveText(["integer", "certainty"]);
 });
 
 test("edits, multiple result sets, errors, fresh databases, and reset work", async ({

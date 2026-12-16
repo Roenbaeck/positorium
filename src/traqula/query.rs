@@ -66,7 +66,7 @@ impl BoundValue {
             Self::AppearanceSet(set) => {
                 ResultCell::new(ResultCellKind::AppearanceSet, set.to_string())
             }
-            Self::Literal(literal) => ResultCell::new(ResultCellKind::Literal, literal.token()),
+            Self::Literal(literal) => ResultCell::from(literal),
             Self::Time(time) => ResultCell::new(ResultCellKind::Time, time.to_string()),
         }
     }
@@ -2052,71 +2052,63 @@ fn candidate_posits(
     Ok(posits)
 }
 
-struct CandidateIds {
-    identities: Box<dyn Iterator<Item = Thing>>,
+struct CandidateIds<'view> {
+    identities: Box<dyn Iterator<Item = Thing> + 'view>,
     _memory: Reservation,
 }
 
-impl Iterator for CandidateIds {
+impl<'view> CandidateIds<'view> {
+    // A read view is fixed for the duration of a search. Direct lookups only
+    // own an iterator, even if the underlying posting contains millions of IDs.
+    fn borrowed(
+        ids: impl Iterator<Item = Thing> + 'view,
+        execution: &ExecutionContext,
+    ) -> Result<Self, DatabaseError> {
+        let memory = execution.workspace(|| std::mem::size_of_val(&ids) as u64)?;
+        Ok(Self {
+            identities: Box::new(ids),
+            _memory: memory,
+        })
+    }
+}
+
+impl Iterator for CandidateIds<'_> {
     type Item = Thing;
     fn next(&mut self) -> Option<Thing> {
         self.identities.next()
     }
 }
 
-fn candidate_identities(
-    view: &ReadView,
+fn candidate_identities<'view>(
+    view: &'view ReadView,
     pattern: &PositPattern,
     input: &Binding,
     access: &plan::PlanAccess,
     execution: &ExecutionContext,
-) -> Result<CandidateIds, DatabaseError> {
-    let candidates = match access {
+) -> Result<CandidateIds<'view>, DatabaseError> {
+    match access {
         plan::PlanAccess::Bitmap { .. } => {
-            indexed_candidate_identities(view, pattern, input, execution)?
+            if let Some(ids) = indexed_candidate_identities(view, pattern, input, execution)? {
+                return Ok(ids);
+            }
         }
-        plan::PlanAccess::FullScan => None,
+        plan::PlanAccess::FullScan => {}
         plan::PlanAccess::EffectiveSlice => {
             return Err(DatabaseError::Invariant(
                 "effective slice used as a posit scan".into(),
             ));
         }
-    };
-    if let Some(candidates) = candidates {
-        Ok(CandidateIds {
-            identities: Box::new(candidates.posting.into_iter()),
-            _memory: candidates.memory,
-        })
-    } else {
-        let count = view.posit_count();
-        execution.work((count as u64).saturating_add(sort_work(count, 1)))?;
-        let memory =
-            execution.workspace(|| (count as u64).saturating_mul(size_of::<Thing>() as u64))?;
-        let mut identities = view.posit_ids().collect::<Vec<_>>();
-        identities.sort_unstable();
-        Ok(CandidateIds {
-            identities: Box::new(identities.into_iter()),
-            _memory: memory,
-        })
     }
-}
-
-struct BudgetBitmap {
-    posting: RoaringTreemap,
-    memory: Reservation,
-}
-
-impl Workspace for BudgetBitmap {
-    fn heap_bytes(&self) -> u64 {
-        0
-    }
-}
-
-impl std::ops::Deref for BudgetBitmap {
-    type Target = RoaringTreemap;
-    fn deref(&self) -> &RoaringTreemap {
-        &self.posting
-    }
+    let count = view.posit_count();
+    execution.work((count as u64).saturating_add(sort_work(count, 1)))?;
+    let memory =
+        execution.workspace(|| (count as u64).saturating_mul(size_of::<Thing>() as u64))?;
+    let mut identities = view.posit_ids().collect::<Vec<_>>();
+    identities.sort_unstable();
+    Ok(CandidateIds {
+        identities: Box::new(identities.into_iter()),
+        _memory: memory,
+    })
 }
 
 fn bitmap_bytes(identities: u64) -> u64 {
@@ -2127,25 +2119,12 @@ fn bitmap_bytes(identities: u64) -> u64 {
     }
 }
 
-fn clone_posting(
-    posting: Option<&RoaringTreemap>,
-    execution: &ExecutionContext,
-) -> Result<BudgetBitmap, DatabaseError> {
-    let count = posting.map_or(0, RoaringTreemap::len);
-    execution.work(count)?;
-    let memory = execution.workspace(|| bitmap_bytes(count))?;
-    Ok(BudgetBitmap {
-        posting: posting.cloned().unwrap_or_default(),
-        memory,
-    })
-}
-
-fn indexed_candidate_identities(
-    view: &ReadView,
+fn indexed_candidate_identities<'view>(
+    view: &'view ReadView,
     pattern: &PositPattern,
     input: &Binding,
     execution: &ExecutionContext,
-) -> Result<Option<BudgetBitmap>, DatabaseError> {
+) -> Result<Option<CandidateIds<'view>>, DatabaseError> {
     use crate::construct::SetPosting;
     enum Source<'a> {
         Role(Option<&'a RoaringTreemap>),
@@ -2154,7 +2133,7 @@ fn indexed_candidate_identities(
         Things(Vec<Thing>, Option<Arc<Role>>),
     }
 
-    // Copy or expand only the smallest usable posting. The structural matcher
+    // Read only the smallest usable posting. The structural matcher
     // and field checks already verify the other constraints on each candidate.
     let mut best = None;
     let mut consider = |count: u64, source| {
@@ -2166,7 +2145,7 @@ fn indexed_candidate_identities(
         && pattern.cutoff.is_none()
         && let Some(BoundValue::Thing(id) | BoundValue::Posit(id)) = input.get(name)
     {
-        consider(u64::from(view.posit(*id).is_some()), Source::Posit(*id));
+        consider(u64::from(view.posit_ref(*id).is_some()), Source::Posit(*id));
     }
     if let Some(name) = &pattern.appearances.binding
         && let Some(BoundValue::AppearanceSet(set)) = input.get(name)
@@ -2182,7 +2161,7 @@ fn indexed_candidate_identities(
         execution.work(1)?;
         let (constrained, role) = indexed_role(view, &member.role, input)?;
         if constrained && role.is_none() {
-            return Ok(Some(clone_posting(None, execution)?));
+            return CandidateIds::borrowed(std::iter::empty(), execution).map(Some);
         }
         if let Some(things) = indexed_things(&member.thing, input)? {
             let count = things
@@ -2206,8 +2185,16 @@ fn indexed_candidate_identities(
         return Ok(None);
     };
     let candidates = match source {
-        _ if count == 0 => clone_posting(None, execution)?,
-        Source::Role(posting) => clone_posting(posting, execution)?,
+        _ if count == 0 => CandidateIds::borrowed(std::iter::empty(), execution)?,
+        Source::Role(posting) => {
+            execution.work(count)?;
+            CandidateIds::borrowed(posting.into_iter().flatten(), execution)?
+        }
+        Source::Set(posting) => {
+            execution.work(count)?;
+            CandidateIds::borrowed(posting.into_iter().flat_map(SetPosting::iter), execution)?
+        }
+        Source::Posit(id) => CandidateIds::borrowed(std::iter::once(id), execution)?,
         Source::Things(things, role) => posit_posting_for_things(
             view,
             &things,
@@ -2215,22 +2202,6 @@ fn indexed_candidate_identities(
             &pattern.appearances,
             execution,
         )?,
-        Source::Set(posting) => {
-            execution.work(count)?;
-            let memory = execution.workspace(|| bitmap_bytes(count))?;
-            let mut result = RoaringTreemap::new();
-            if let Some(posting) = posting {
-                posting.union_into(&mut result);
-            }
-            BudgetBitmap {
-                posting: result,
-                memory,
-            }
-        }
-        Source::Posit(id) => BudgetBitmap {
-            posting: singleton(id),
-            memory: execution.workspace(|| bitmap_bytes(1))?,
-        },
     };
     Ok(Some(candidates))
 }
@@ -2298,7 +2269,7 @@ fn posit_posting_for_things(
     role: Option<&Arc<Role>>,
     pattern: &AppearanceSetPattern,
     execution: &ExecutionContext,
-) -> Result<BudgetBitmap, DatabaseError> {
+) -> Result<CandidateIds<'static>, DatabaseError> {
     let mut appearances: HashSet<_, OtherHasher> = HashSet::default();
     let mut appearance_memory = execution.workspace(|| 0)?;
     for thing in things {
@@ -2337,13 +2308,10 @@ fn posit_posting_for_things(
             found.union_into(&mut posting);
         }
     }
-    Ok(BudgetBitmap { posting, memory })
-}
-
-fn singleton(identity: Thing) -> RoaringTreemap {
-    let mut identities = RoaringTreemap::new();
-    identities.insert(identity);
-    identities
+    Ok(CandidateIds {
+        identities: Box::new(posting.into_iter()),
+        _memory: memory,
+    })
 }
 
 fn match_appearance_set(
@@ -2868,7 +2836,7 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        assert_eq!(rare_candidates.len(), 2);
+        assert_eq!(rare_candidates.count(), 2);
 
         let pattern_order = [
             pattern(
@@ -2904,7 +2872,7 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        assert_eq!(bound_candidates.len(), 1);
+        assert_eq!(bound_candidates.count(), 1);
 
         let unconstrained = PositPattern {
             posit: None,

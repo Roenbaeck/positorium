@@ -88,6 +88,9 @@ fn beta_entry_points_match_the_package_and_default_config() {
     let config: Value =
         serde_json::from_str(&fs::read_to_string(root.join("positorium.json")).unwrap()).unwrap();
     assert_eq!(config["listen_interface"], "127.0.0.1");
+    assert_eq!(config["http_compression"], true);
+    assert_eq!(config["http_compression_min_bytes"], 1024);
+    assert_eq!(config["http_compression_sse"], false);
     assert_eq!(config["enable_persistence"], true);
     assert_eq!(config["recreate_database_on_startup"], false);
     let startup = config["traqula_file_to_run_on_startup"].as_str().unwrap();

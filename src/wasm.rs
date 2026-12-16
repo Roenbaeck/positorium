@@ -220,6 +220,7 @@ mod tests {
         assert_eq!(output["traqula_version"], 1);
         assert_eq!(output["result_sets"][0]["rows"][0][0]["text"], "\"Alice\"");
         assert_eq!(output["result_sets"][0]["rows"][0][0]["kind"], "literal");
+        assert_eq!(output["result_sets"][0]["rows"][0][0]["family"], "string");
     }
 
     #[wasm_bindgen_test]

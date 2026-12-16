@@ -12,8 +12,8 @@ It is an experimental embedded evidence database with an immutable posit model,
 the Traqula query language, an append-only native store, Python bindings, a
 trusted-local HTTP service, and an in-browser WASM testbed.
 
-The current beta is `0.3.5-beta.10` on crates.io and `0.3.5b10` on PyPI. Read the
-[release notes](https://github.com/Roenbaeck/positorium/blob/master/docs/releases/v0.3.5-beta.10.md). Tagged releases are available
+The current beta is `0.4.0-beta.11` on crates.io and `0.4.0b11` on PyPI. Read the
+[release notes](https://github.com/Roenbaeck/positorium/blob/master/docs/releases/v0.4.0-beta.11.md). Tagged releases are available
 on the [releases page](https://github.com/Roenbaeck/positorium/releases).
 Beta means the documented language, storage, transfer, and interface versions
 have explicit compatibility rules; it does not mean an Internet-facing or
@@ -33,7 +33,7 @@ Add the embedded database to your application with Cargo. The `persistence`
 feature enables both in-memory databases and on-disk stores.
 
 ```sh
-cargo add positorium@=0.3.5-beta.10 --no-default-features --features persistence
+cargo add positorium@=0.4.0-beta.11 --no-default-features --features persistence
 ```
 
 ```rust
@@ -54,7 +54,7 @@ fn main() -> Result<()> {
 }
 ```
 
-Use `Database::memory()?` for a temporary store. [Rust embedding guide](https://github.com/Roenbaeck/positorium/blob/master/docs/guides/RUST.md) · [Rust API](https://docs.rs/positorium/0.3.5-beta.10/positorium/)
+Use `Database::memory()?` for a temporary store. [Rust embedding guide](https://github.com/Roenbaeck/positorium/blob/master/docs/guides/RUST.md) · [Rust API](https://docs.rs/positorium/0.4.0-beta.11/positorium/)
 
 ## Python
 

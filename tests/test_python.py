@@ -26,8 +26,8 @@ class PositoriumPythonTests(unittest.TestCase):
             self.assertEqual(result.row_count, 1)
 
     def test_distribution_and_contract_versions_match(self):
-        self.assertEqual(positorium.__version__, "0.3.5b10")
-        self.assertEqual(positorium.RUST_PACKAGE_VERSION, "0.3.5-beta.10")
+        self.assertEqual(positorium.__version__, "0.4.0b11")
+        self.assertEqual(positorium.RUST_PACKAGE_VERSION, "0.4.0-beta.11")
         self.assertEqual(positorium.PYTHON_INTERFACE_VERSION, 1)
         self.assertEqual(positorium.TRAQULA_VERSION, 1)
         self.assertEqual(positorium.TERRAIN_VERSION, 1)
@@ -52,7 +52,10 @@ class PositoriumPythonTests(unittest.TestCase):
             self.assertEqual(len(result), 1)
             row = result[0][0]
             self.assertEqual(row["person"].kind, "thing")
+            self.assertIsNone(row["person"].family)
+            self.assertEqual(row["name"].family, "string")
             self.assertEqual(row["name"].text, '"Ada"')
+            self.assertEqual(row["score"].family, "decimal")
             self.assertEqual(row["score"].text, "+0010.00")
             self.assertEqual(result[0].to_dicts(text=True)[0]["score"], "+0010.00")
 
@@ -80,10 +83,12 @@ class PositoriumPythonTests(unittest.TestCase):
             )[0].reference("revision")
             database.execute('add constraint "Quantity" at @EOT {' + body + "};")
             checked = database.execute_one("check constraint $saved;", parameters={"saved": revision})
+            self.assertEqual(checked[0]["report"].family, "json")
             report = json.loads(checked[0]["report"].text)
             self.assertEqual(report["verdict"], "violated")
             self.assertEqual(report["revision"], str(revision.identity))
             self.assertEqual(report["findings"][0]["observed"][2]["text"], "-5")
+            self.assertEqual(report["findings"][0]["observed"][2]["family"], "integer")
 
     def test_typed_parameters_and_helpers(self):
         with positorium.Database.memory() as database:

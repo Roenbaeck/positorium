@@ -191,6 +191,7 @@ const studioSource = fs.readFileSync(path.join(__dirname, '..', 'positorium.html
 const serverSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'server.rs'), 'utf8');
 const studioVersion = studioSource.match(/data-version="([^"]+)"/)?.[1];
 assert.ok(studioVersion, 'Studio version must be declared');
+assert.ok(studioSource.includes(`positorium-results.js?v=${studioVersion}`), 'Result table JavaScript must follow the Studio cache version');
 assert.ok(studioSource.includes(`positorium-terrain.css?v=${studioVersion}`), 'Terrain CSS must follow the Studio cache version');
 assert.ok(studioSource.includes(`positorium-terrain.js?v=${studioVersion}`), 'Terrain JavaScript must follow the Studio cache version');
 for (const removed of [
